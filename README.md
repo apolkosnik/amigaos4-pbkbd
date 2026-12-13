@@ -59,7 +59,7 @@ input stream and acts on them, with a notification (Ringhio) for each:
 | volume up, down | the master volume of the `macmini.audio` AHI driver, 3 dB a step, repeating while held |
 | mute | master volume to zero, and back to where it was |
 | brightness up, down | the panel backlight level in the Mobility Radeon, 15 steps, never fully dark, repeating while held |
-| keyboard light off/on, down, up | the level of the keyboard light, 16 steps |
+| keyboard light off/on, down, up | the level of the keyboard light, 8 steps |
 | eject | `TD_EJECT` to the drive behind `CD0:` (tooltype or argument `CDDEVICE=<name>` for another) |
 
 The volume needs `macmini.audio` 6.6 or later
@@ -91,8 +91,8 @@ their mean. The command for the keyboard light was found by trying
 command bytes 00 to 07 with a 16-bit value on the PowerBook5,7: **01
 followed by a 16-bit level** sets it, 0 is off. The light is
 full at `0ff0`: larger values look the same, and `ffff` turns it off.
-`MediaKeys` sends the square of its step, 16 to `0ff0`, since equal
-steps are hard to tell apart at the bright end. Nothing else in
+`MediaKeys` doubles the level with each of its 8 steps, `0020` to
+`0ff0`; smaller steps cannot be told apart at the bright end. Nothing else in
 AmigaOS uses the chip; the light is off until `MediaKeys` sets it.
 `lmu` is the command-line tool for these experiments (`lmu REGS`,
 `lmu W=02 R=3`, `lmu R=8`, `lmu W=018000`).
