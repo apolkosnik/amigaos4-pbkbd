@@ -41,7 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.7 (13.12.2026)";
+static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.8 (13.12.2026)";
 
 #define KEY_VOLUP   0xe9
 #define KEY_VOLDOWN 0xea
@@ -117,7 +117,7 @@ static struct InputEvent *handler(struct InputEvent *list, APTR data)
 
 static int32 set_volume = -1, set_brightness = -1;	/* what the keys last set, -1 = nothing */
 static int32 kept_volume = -1, kept_brightness = -1;	/* what is in the variables */
-static int32 set_keylight = -1, kept_keylight = -1;	/* keyboard light, in steps 0-8 */
+static int32 set_keylight = -1, kept_keylight = -1;	/* keyboard light, in steps 0-6 */
 
 static int32 load_level(const char *name)
 {
@@ -358,7 +358,7 @@ static void brightness(uint16 key)
  * data interrupt and control 4 (stop) after the last.  The chip takes
  * command 01 followed by a 16-bit level for the keyboard light; that was
  * found by trying commands on a PowerBook5,7 (see README).  The chip is
- * not asked for the level, so the level is kept here, in 8 steps.
+ * not asked for the level, so the level is kept here, in 6 steps.
  *
  * Only a PowerBook's keyboard driver sends these keys, so the registers
  * are not touched on other machines.
@@ -442,7 +442,7 @@ static int lmu_write(const uint8 *buf, int len)
 	return n;
 }
 
-#define KL_STEPS 8
+#define KL_STEPS 6
 
 static int32 keylight_before = KL_STEPS / 2;	/* what the on/off key goes back to */
 
@@ -477,7 +477,7 @@ static void keylight(uint16 key)
 	/* The light is full at 0ff0 and no brighter above it; ffff turns it
 	 * off.  Each step doubles the level: smaller steps cannot be told
 	 * apart at the bright end. */
-	value = now ? 0x10u << now : 0;
+	value = now ? 0x40u << now : 0;	/* below 0080 the keys stay dark */
 	if (value > 0xff0)
 		value = 0xff0;
 	cmd[0] = 0x01;
@@ -645,7 +645,7 @@ int main(int argc, char **argv)
 	memset(&nb, 0, sizeof(nb));
 	nb.nb_Version = NB_VERSION;
 	nb.nb_Name = "MediaKeys";
-	nb.nb_Title = "MediaKeys 1.7";
+	nb.nb_Title = "MediaKeys 1.8";
 	nb.nb_Descr = "Volume, brightness, keyboard light, eject";
 	nb.nb_Unique = NBU_UNIQUE | NBU_NOTIFY;
 	nb.nb_Port = cxport;
@@ -692,8 +692,8 @@ int main(int argc, char **argv)
 	if (kept_brightness >= BRIGHT_MIN && kept_brightness <= 255)
 		brightness(KEY_RESTORE);
 	kept_keylight = load_level(VAR_KEYLIGHT);
-	if (kept_keylight > 8)
-		kept_keylight = -1;
+	if (kept_keylight > KL_STEPS)
+		kept_keylight = KL_STEPS;
 	if (kept_keylight > 0)		/* it is off after a boot anyway */
 		keylight(KEY_RESTORE);
 
