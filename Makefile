@@ -6,7 +6,7 @@ SDK   ?=
 DEBUG ?= 0
 INC   := $(if $(SDK),-I$(SDK))
 
-all: pbkbd.usbfd kbprobe MediaKeys
+all: pbkbd.usbfd kbprobe MediaKeys Backlight
 
 pbkbd.usbfd: pbkbd.c
 	$(CC) -O2 -Wall -std=gnu99 -ffreestanding -fno-builtin \
@@ -20,5 +20,8 @@ kbprobe: kbprobe.c
 MediaKeys: mediakeys.c
 	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ mediakeys.c
 
+Backlight: backlight.c
+	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ backlight.c
+
 clean:
-	rm -f pbkbd.usbfd kbprobe MediaKeys
+	rm -f pbkbd.usbfd kbprobe MediaKeys Backlight

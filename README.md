@@ -13,10 +13,10 @@ eject keys do something.
 with AmigaOS 4.1 and USB stack 53.31. Tested there: typing, key repeat,
 CapsLock, NumLock and its light, the F-keys with and without Fn, loading
 at a cold boot, a clean stop when the USB stack is restarted; with
-`MediaKeys`, the volume keys, mute and eject. Not tested: other
-PowerBook models (their keyboards have other product IDs and are not
-matched), and the `pbkbd.fkeys` switch. Nothing acts on the brightness
-and keyboard-light keys yet.
+`MediaKeys`, the volume keys, mute, brightness and eject. Not tested:
+other PowerBook models (their keyboards have other product IDs and are
+not matched), and the `pbkbd.fkeys` switch. Nothing acts on the
+keyboard-light keys yet.
 
 ## What the driver does
 
@@ -58,6 +58,7 @@ input stream and acts on them, with a notification (Ringhio) for each:
 |---|---|
 | volume up, down | the master volume of the `macmini.audio` AHI driver, 3 dB a step, repeating while held |
 | mute | master volume to zero, and back to where it was |
+| brightness up, down | the panel backlight level in the Mobility Radeon, 15 steps, never fully dark, repeating while held |
 | eject | `TD_EJECT` to the drive behind `CD0:` (tooltype or argument `CDDEVICE=<name>` for another) |
 
 The volume needs `macmini.audio` 6.6 or later
@@ -68,6 +69,14 @@ program allocates audio, so a change made through AHI is gone with the
 next sound. The driver therefore has a master volume of its own, a
 factor on AHI's volume, which `MediaKeys` reaches by opening the driver
 as a library. It starts at 100 % at every boot.
+
+The backlight level is a field of the Radeon's `LVDS_GEN_CNTL` register
+(0x2d0): bits 8-15 are the level and bit 16 enables it. On the
+PowerBook5,7 the register reads 0x000DFFA5 after boot (level 255), and
+the panel visibly follows a value written there; that is how the field
+was identified. The level is back at full after a reboot. `Backlight`
+is the command-line tool it was tried with (`Backlight`,
+`Backlight LEVEL=<0-255>`).
 
 Copy `MediaKeys` to `SYS:Utilities/Commodities/` and add it in
 Prefs/WBStartup. It works with any keyboard driver that sends these

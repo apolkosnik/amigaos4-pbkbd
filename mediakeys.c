@@ -6,6 +6,8 @@
  *
  *   volume up, volume down, mute   the master volume of the macmini.audio
  *                                  AHI driver (6.6 or later)
+ *   brightness up, down            the panel backlight level in a Mobility
+ *                                  Radeon (PowerBook G4)
  *   eject                          TD_EJECT to the drive behind CD0:
  *
  * Start it from WBStartup.  Tooltypes / arguments:
@@ -21,6 +23,7 @@
 #include <devices/inputevent.h>
 #include <devices/timer.h>
 #include <devices/trackdisk.h>
+#include <expansion/pci.h>
 #include <libraries/ahi_sub.h>
 #include <libraries/commodities.h>
 #include <workbench/startup.h>
@@ -29,18 +32,21 @@
 #include <proto/dos.h>
 #include <proto/commodities.h>
 #include <proto/icon.h>
+#include <proto/expansion.h>
 #include <libraries/application.h>
 #include <proto/application.h>
 #include <interfaces/ahi_sub.h>
 #include <stdio.h>
 #include <string.h>
 
-static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.0 (13.12.2026)";
+static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.1 (13.12.2026)";
 
 #define KEY_VOLUP   0xe9
 #define KEY_VOLDOWN 0xea
 #define KEY_MUTE    0xe2
 #define KEY_EJECT   0xb8
+#define KEY_BRIGHTUP   0x6f
+#define KEY_BRIGHTDOWN 0x70
 
 #define REPEAT_FIRST 400000	/* microseconds a volume key is held before it repeats */
 #define REPEAT_NEXT  120000
@@ -65,7 +71,8 @@ static volatile int active = 1;
 
 static int wanted(uint16 usage)
 {
-	return usage == KEY_VOLUP || usage == KEY_VOLDOWN || usage == KEY_MUTE || usage == KEY_EJECT;
+	return usage == KEY_VOLUP || usage == KEY_VOLDOWN || usage == KEY_MUTE || usage == KEY_EJECT ||
+	    usage == KEY_BRIGHTUP || usage == KEY_BRIGHTDOWN;
 }
 
 static struct InputEvent *handler(struct InputEvent *list, APTR data)
@@ -204,6 +211,79 @@ out:
 		IExec->CloseLibrary(base);
 }
 
+/* ---- brightness: the backlight level in the Radeon's LVDS_GEN_CNTL ----
+ *
+ * Bits 8-15 of the register (0x2d0) are the level, bit 16 enables it; on
+ * the PowerBook5,7 it reads 0x000DFFA5 after boot (level 255) and the
+ * panel follows what is written there.  15 steps, never fully dark.
+ */
+#define FP_HORZ_STRETCH 0x028c
+#define LVDS_GEN_CNTL   0x02d0
+#define BRIGHT_STEP     17
+#define BRIGHT_MIN      17
+
+static uint32 swap32(uint32 v)
+{
+	return v >> 24 | (v >> 8 & 0xff00) | (v << 8 & 0xff0000) | v << 24;
+}
+
+static void brightness(uint16 key)
+{
+	struct Library *eb = IExec->OpenLibrary("expansion.library", 50);
+	struct PCIIFace *ipci = eb ? (struct PCIIFace *)IExec->GetInterface(eb, "pci", 1, NULL) : NULL;
+	struct PCIDevice *dev = ipci ? ipci->FindDeviceTags(FDT_VendorID, 0x1002, TAG_DONE) : NULL;
+	struct PCIResourceRange *r = dev ? dev->GetResourceRange(2) : NULL;
+	char text[64];
+	int done = 0;
+
+	if (r && r->BaseAddress && r->Size >= 0x1000) {
+		volatile uint32 *m = (volatile uint32 *)r->BaseAddress;
+		uint32 hs = m[FP_HORZ_STRETCH / 4], lv = m[LVDS_GEN_CNTL / 4];
+		/* the aperture may run in either byte order: a sane panel width tells */
+		uint32 width = ((hs >> 16 & 0x1ff) + 1) * 8;
+		int swapped = !(width >= 640 && width <= 2560), level, now, i;
+		char *p = text;
+
+		if (swapped) {
+			lv = swap32(lv);
+			hs = swap32(hs);
+			width = ((hs >> 16 & 0x1ff) + 1) * 8;
+		}
+		if (width >= 640 && width <= 2560 && (lv & 1)) {	/* there is a panel, and it is on */
+			level = lv >> 8 & 0xff;
+			now = level + (key == KEY_BRIGHTUP ? BRIGHT_STEP : -BRIGHT_STEP);
+			if (now > 255)
+				now = 255;
+			if (now < BRIGHT_MIN)
+				now = level < BRIGHT_MIN ? level : BRIGHT_MIN;
+			if (now != level) {
+				lv = (lv & ~0xff00u) | ((uint32)now << 8) | 0x10000;
+				m[LVDS_GEN_CNTL / 4] = swapped ? swap32(lv) : lv;
+			}
+			if (verbose)
+				printf("backlight %d -> %d\n", level, now);
+			for (i = 1; i <= 15; i++)
+				*p++ = i * BRIGHT_STEP <= now ? '|' : '.';
+			*p = 0;
+			notify("Brightness", text);
+			done = 1;
+		}
+	}
+	if (!done) {
+		if (verbose)
+			printf("no Radeon flat panel found\n");
+		notify("Brightness", "No Radeon flat panel found");
+	}
+	if (r)
+		dev->FreeResourceRange(r);
+	if (dev)
+		ipci->FreeDevice(dev);
+	if (ipci)
+		IExec->DropInterface((struct Interface *)ipci);
+	if (eb)
+		IExec->CloseLibrary(eb);
+}
+
 /* ---- eject: TD_EJECT to the device a DOS device sits on ---- */
 
 static void eject(void)
@@ -258,6 +338,16 @@ static void eject(void)
 		IExec->FreeSysObject(ASOT_PORT, port);
 }
 
+static void act(uint16 key)
+{
+	if (key == KEY_EJECT)
+		eject();
+	else if (key == KEY_BRIGHTUP || key == KEY_BRIGHTDOWN)
+		brightness(key);
+	else
+		volume(key);
+}
+
 /* ---- arguments ---- */
 
 static void read_args(int argc, char **argv)
@@ -305,7 +395,7 @@ int main(int argc, char **argv)
 	int32 cxerr = 0;
 	int8 sigbit = -1;
 	int input_open = 0, timer_open = 0, handler_on = 0, timer_pending = 0, running = 1;
-	uint16 held = 0;	/* the volume key being held, for repeat */
+	uint16 held = 0;	/* the volume or brightness key being held, for repeat */
 	uint32 got;
 
 	CxBase = IExec->OpenLibrary("commodities.library", 50);
@@ -332,8 +422,8 @@ int main(int argc, char **argv)
 	memset(&nb, 0, sizeof(nb));
 	nb.nb_Version = NB_VERSION;
 	nb.nb_Name = "MediaKeys";
-	nb.nb_Title = "MediaKeys 1.0";
-	nb.nb_Descr = "Volume and eject keys";
+	nb.nb_Title = "MediaKeys 1.1";
+	nb.nb_Descr = "Volume, brightness and eject keys";
 	nb.nb_Unique = NBU_UNIQUE | NBU_NOTIFY;
 	nb.nb_Port = cxport;
 	if (!(broker = ICommodities->CxBroker(&nb, &cxerr)))
@@ -367,7 +457,7 @@ int main(int argc, char **argv)
 	handler_on = 1;
 	if (IApplication)
 		appid = IApplication->RegisterApplication("MediaKeys", REGAPP_URLIdentifier, "amigaos4-pbkbd.github.com",
-		    REGAPP_Description, "Volume and eject keys", REGAPP_NoIcon, TRUE, REGAPP_Hidden, TRUE,
+		    REGAPP_Description, "Volume, brightness and eject keys", REGAPP_NoIcon, TRUE, REGAPP_Hidden, TRUE,
 		    TAG_DONE);
 	ICommodities->ActivateCxObj(broker, TRUE);
 	if (verbose)
@@ -406,7 +496,7 @@ int main(int argc, char **argv)
 			IExec->WaitIO((struct IORequest *)tr);
 			timer_pending = 0;
 			if (held && running) {
-				volume(held);
+				act(held);
 				tr->Request.io_Command = TR_ADDREQUEST;
 				tr->Time.Seconds = 0;
 				tr->Time.Microseconds = REPEAT_NEXT;
@@ -426,11 +516,9 @@ int main(int argc, char **argv)
 					held = 0;
 				continue;
 			}
-			if (k == KEY_EJECT) {
-				eject();
+			act(k);
+			if (k == KEY_EJECT)
 				continue;
-			}
-			volume(k);
 			held = 0;
 			if (timer_pending) {
 				if (!IExec->CheckIO((struct IORequest *)tr))
