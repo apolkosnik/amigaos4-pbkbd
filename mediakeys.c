@@ -47,7 +47,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.9 (13.12.2026)";
+static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.10 (13.12.2026)";
 
 #define KEY_VOLUP   0xe9
 #define KEY_VOLDOWN 0xea
@@ -254,7 +254,7 @@ static void notify(const char *title, const char *text)
 		printf("notification failed, code %lu\n", (unsigned long)r);
 }
 
-/* "-12 dB  ||||||||||||||||......" for a volume, 0x10000 = 0 dB, in 3 dB steps */
+/* "80%  |||||||||||||||||....  -12 dB" for a volume, 0x10000 = 0 dB, in 3 dB steps */
 static void volume_text(int32 vol, char *buf)
 {
 	int steps = 0, i;
@@ -268,10 +268,10 @@ static void volume_text(int32 vol, char *buf)
 		v = v * 181 / 128;
 		steps++;
 	}
-	buf += sprintf(buf, "%d dB  ", -3 * steps);
+	buf += sprintf(buf, "%d%%  ", (21 - steps) * 100 / 21);
 	for (i = 21; i > 0; i--)
 		*buf++ = i > steps ? '|' : '.';
-	*buf = 0;
+	sprintf(buf, "  %d dB", -3 * steps);
 }
 
 /* ---- volume: the master volume of the macmini.audio AHI driver ----
@@ -737,7 +737,7 @@ int main(int argc, char **argv)
 	memset(&nb, 0, sizeof(nb));
 	nb.nb_Version = NB_VERSION;
 	nb.nb_Name = "MediaKeys";
-	nb.nb_Title = "MediaKeys 1.9";
+	nb.nb_Title = "MediaKeys 1.10";
 	nb.nb_Descr = "Volume, brightness, keyboard light, eject";
 	nb.nb_Unique = NBU_UNIQUE | NBU_NOTIFY;
 	nb.nb_Port = cxport;
