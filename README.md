@@ -89,8 +89,10 @@ written the byte 02, it answers with three bytes, here `01 14 03`. A
 plain read gives four 16-bit values: the two light sensors and, twice,
 their mean. The command for the keyboard light was found by trying
 command bytes 00 to 07 with a 16-bit value on the PowerBook5,7: **01
-followed by a 16-bit level** sets it, 0 is off. `ff f0` is the brightest;
-`ff ff` turns the light off, so the low four bits are kept clear. Nothing else in
+followed by a 16-bit level** sets it, 0 is off. The light is
+full at `0ff0`: larger values look the same, and `ffff` turns it off.
+`MediaKeys` sends the square of its step, 16 to `0ff0`, since equal
+steps are hard to tell apart at the bright end. Nothing else in
 AmigaOS uses the chip; the light is off until `MediaKeys` sets it.
 `lmu` is the command-line tool for these experiments (`lmu REGS`,
 `lmu W=02 R=3`, `lmu R=8`, `lmu W=018000`).

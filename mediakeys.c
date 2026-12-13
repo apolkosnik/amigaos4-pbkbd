@@ -41,7 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.5 (13.12.2026)";
+static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.6 (13.12.2026)";
 
 #define KEY_VOLUP   0xe9
 #define KEY_VOLDOWN 0xea
@@ -472,8 +472,11 @@ static void keylight(uint16 key)
 		now = 16;
 	if (now < 0)
 		now = 0;
-	/* the low four bits stay clear: ff f0 is full, ff ff turns the light off */
-	value = (now * 0xfff) & 0xfff0;
+	/* The light is full at 0ff0 and no brighter above it; ffff turns it
+	 * off.  Steps are squared, as equal steps look alike at the top. */
+	value = now * now * 16;
+	if (value > 0xff0)
+		value = 0xff0;
 	cmd[0] = 0x01;
 	cmd[1] = value >> 8;
 	cmd[2] = value & 0xff;
@@ -639,7 +642,7 @@ int main(int argc, char **argv)
 	memset(&nb, 0, sizeof(nb));
 	nb.nb_Version = NB_VERSION;
 	nb.nb_Name = "MediaKeys";
-	nb.nb_Title = "MediaKeys 1.5";
+	nb.nb_Title = "MediaKeys 1.6";
 	nb.nb_Descr = "Volume, brightness, keyboard light, eject";
 	nb.nb_Unique = NBU_UNIQUE | NBU_NOTIFY;
 	nb.nb_Port = cxport;
