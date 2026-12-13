@@ -8,6 +8,7 @@
  *                                  AHI driver (6.6 or later)
  *   brightness up, down            the panel backlight level in a Mobility
  *                                  Radeon (PowerBook G4)
+ *   keyboard light off, down, up   the PowerBook's light controller
  *   eject                          TD_EJECT to the drive behind CD0:
  *
  * Start it from WBStartup.  Tooltypes / arguments:
@@ -37,9 +38,10 @@
 #include <proto/application.h>
 #include <interfaces/ahi_sub.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.1 (13.12.2026)";
+static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.4 (13.12.2026)";
 
 #define KEY_VOLUP   0xe9
 #define KEY_VOLDOWN 0xea
@@ -47,6 +49,10 @@ static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.1 (13.12.
 #define KEY_EJECT   0xb8
 #define KEY_BRIGHTUP   0x6f
 #define KEY_BRIGHTDOWN 0x70
+#define KEY_KBDUP      0x79
+#define KEY_KBDDOWN    0x7a
+#define KEY_KBDTOGGLE  0x7c
+#define KEY_RESTORE    0xfff	/* not a key: put back the level saved before the last boot */
 
 #define REPEAT_FIRST 400000	/* microseconds a volume key is held before it repeats */
 #define REPEAT_NEXT  120000
@@ -72,7 +78,8 @@ static volatile int active = 1;
 static int wanted(uint16 usage)
 {
 	return usage == KEY_VOLUP || usage == KEY_VOLDOWN || usage == KEY_MUTE || usage == KEY_EJECT ||
-	    usage == KEY_BRIGHTUP || usage == KEY_BRIGHTDOWN;
+	    usage == KEY_BRIGHTUP || usage == KEY_BRIGHTDOWN ||
+	    usage == KEY_KBDUP || usage == KEY_KBDDOWN || usage == KEY_KBDTOGGLE;
 }
 
 static struct InputEvent *handler(struct InputEvent *list, APTR data)
@@ -100,6 +107,49 @@ static struct InputEvent *handler(struct InputEvent *list, APTR data)
 		IExec->Signal(maintask, keysig);
 	}
 	return list;
+}
+
+/* ---- the levels are kept in environment variables across boots ---- */
+
+#define VAR_VOLUME     "MediaKeys.volume"
+#define VAR_BRIGHTNESS "MediaKeys.brightness"
+#define VAR_KEYLIGHT   "MediaKeys.keylight"
+
+static int32 set_volume = -1, set_brightness = -1;	/* what the keys last set, -1 = nothing */
+static int32 kept_volume = -1, kept_brightness = -1;	/* what is in the variables */
+static int32 set_keylight = -1, kept_keylight = -1;	/* keyboard light, in steps 0-16 */
+
+static int32 load_level(const char *name)
+{
+	char buf[16];
+	char *end;
+	long v;
+
+	if (IDOS->GetVar(name, buf, sizeof(buf), GVF_GLOBAL_ONLY) <= 0)
+		return -1;
+	v = strtol(buf, &end, 10);
+	return end != buf && v >= 0 && v <= 0x10000 ? v : -1;
+}
+
+static void keep_levels(void)
+{
+	char buf[16];
+
+	if (set_volume >= 0 && set_volume != kept_volume) {
+		sprintf(buf, "%ld", (long)set_volume);
+		IDOS->SetVar(VAR_VOLUME, buf, -1, GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
+		kept_volume = set_volume;
+	}
+	if (set_brightness >= 0 && set_brightness != kept_brightness) {
+		sprintf(buf, "%ld", (long)set_brightness);
+		IDOS->SetVar(VAR_BRIGHTNESS, buf, -1, GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
+		kept_brightness = set_brightness;
+	}
+	if (set_keylight >= 0 && set_keylight != kept_keylight) {
+		sprintf(buf, "%ld", (long)set_keylight);
+		IDOS->SetVar(VAR_KEYLIGHT, buf, -1, GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
+		kept_keylight = set_keylight;
+	}
 }
 
 /* ---- a notification (Ringhio) for what a key did ---- */
@@ -162,19 +212,26 @@ static void volume(uint16 key)
 	if (!isub) {
 		if (verbose)
 			printf("no macmini.audio driver\n");
-		notify("Volume", "No macmini.audio driver (6.6 or later)");
+		if (key != KEY_RESTORE)
+			notify("Volume", "No macmini.audio driver (6.6 or later)");
 		goto out;
 	}
 	min = isub->AHIsub_HardwareControl(MMAC_MasterVolume_Min, 0, NULL);
 	if (min <= 0 || min >= 0x10000) {
 		if (verbose)
 			printf("the audio driver has no master volume (%ld)\n", (long)min);
-		notify("Volume", "This audio hardware has no volume control");
+		if (key != KEY_RESTORE)
+			notify("Volume", "This audio hardware has no volume control");
 		goto out;
 	}
 	vol = isub->AHIsub_HardwareControl(MMAC_MasterVolume_Query, 0, NULL);
 	now = vol;
 	switch (key) {
+	case KEY_RESTORE:
+		now = kept_volume;
+		if (now != 0 && now < min)
+			now = min;
+		break;
 	case KEY_MUTE:
 		if (vol > 0) {
 			saved_volume = vol;
@@ -198,7 +255,8 @@ static void volume(uint16 key)
 		isub->AHIsub_HardwareControl(MMAC_MasterVolume, now, NULL);
 	if (verbose)
 		printf("master volume %05lx -> %05lx\n", (unsigned long)vol, (unsigned long)now);
-	{
+	if (key != KEY_RESTORE) {
+		set_volume = now;
 		char text[64];
 
 		volume_text(now, text);
@@ -252,6 +310,8 @@ static void brightness(uint16 key)
 		if (width >= 640 && width <= 2560 && (lv & 1)) {	/* there is a panel, and it is on */
 			level = lv >> 8 & 0xff;
 			now = level + (key == KEY_BRIGHTUP ? BRIGHT_STEP : -BRIGHT_STEP);
+			if (key == KEY_RESTORE)
+				now = kept_brightness;
 			if (now > 255)
 				now = 255;
 			if (now < BRIGHT_MIN)
@@ -262,17 +322,22 @@ static void brightness(uint16 key)
 			}
 			if (verbose)
 				printf("backlight %d -> %d\n", level, now);
+			p += sprintf(p, "%d%%  ", (now * 100 + 127) / 255);
 			for (i = 1; i <= 15; i++)
 				*p++ = i * BRIGHT_STEP <= now ? '|' : '.';
 			*p = 0;
-			notify("Brightness", text);
+			if (key != KEY_RESTORE) {
+				set_brightness = now;
+				notify("Brightness", text);
+			}
 			done = 1;
 		}
 	}
 	if (!done) {
 		if (verbose)
 			printf("no Radeon flat panel found\n");
-		notify("Brightness", "No Radeon flat panel found");
+		if (key != KEY_RESTORE)
+			notify("Brightness", "No Radeon flat panel found");
 	}
 	if (r)
 		dev->FreeResourceRange(r);
@@ -282,6 +347,157 @@ static void brightness(uint16 key)
 		IExec->DropInterface((struct Interface *)ipci);
 	if (eb)
 		IExec->CloseLibrary(eb);
+}
+
+/* ---- keyboard light: the PowerBook's light controller ----
+ *
+ * "lmu-micro" (compatible "lmu-controller") at I2C address 0x84 on bus 0
+ * of the Uni-North I2C cell at 0xF8001000 (registers 0x10 apart, in the
+ * low byte of each word).  The transfer follows Open Firmware's own
+ * write-i2c: mode 4, address, control 2 (start), then a byte at each
+ * data interrupt and control 4 (stop) after the last.  The chip takes
+ * command 01 followed by a 16-bit level for the keyboard light; that was
+ * found by trying commands on a PowerBook5,7 (see README).  The chip is
+ * not asked for the level, so the level is kept here, in 16 steps.
+ *
+ * Only a PowerBook's keyboard driver sends these keys, so the registers
+ * are not touched on other machines.
+ */
+#define LMU_CELL  0xf8001003
+#define LMU_ADDR  0x84
+
+static uint8 lmu_rd(int r)
+{
+	uint8 v;
+	uint32 a = LMU_CELL + r * 0x10;
+
+	__asm__ volatile ("lbz %0,0(%1); eieio" : "=r" (v) : "b" (a) : "memory");
+	return v;
+}
+
+static void lmu_wr(int r, uint8 v)
+{
+	uint32 a = LMU_CELL + r * 0x10;
+
+	__asm__ volatile ("stb %0,0(%1); eieio" : : "r" (v), "b" (a) : "memory");
+}
+
+static uint8 lmu_wait(uint8 mask)
+{
+	int i;
+
+	for (i = 0; i < 2000; i++) {
+		uint8 isr = lmu_rd(3) & 0x0f;
+		uint32 start, now;
+
+		if (isr & mask)
+			return isr;
+		__asm__ volatile ("mftb %0" : "=r" (start));
+		do
+			__asm__ volatile ("mftb %0" : "=r" (now));
+		while (now - start < 420);	/* about 10 microseconds */
+	}
+	return 0;
+}
+
+/* write len bytes to the light controller; the number acknowledged */
+static int lmu_write(const uint8 *buf, int len)
+{
+	uint8 isr, oldmode;
+	int n = 0;
+
+	IExec->Forbid();
+	oldmode = lmu_rd(0);
+	lmu_wr(0, 0x04);		/* plain transfer, bus 0 */
+	lmu_wr(5, LMU_ADDR);
+	lmu_wr(3, 0x0f);
+	lmu_wr(1, 0x02);		/* send the address */
+	isr = lmu_wait(0x02);
+	if ((isr & 0x02) && (lmu_rd(2) & 0x02)) {
+		lmu_wr(7, buf[0]);
+		lmu_wr(3, 0x02);
+		while (n < len) {
+			isr = lmu_wait(0x01 | 0x04);
+			if (!(isr & 0x01))
+				break;
+			if (!(lmu_rd(2) & 0x02)) {
+				lmu_wr(1, 0x04);
+				lmu_wr(3, 0x01);
+				break;
+			}
+			n++;
+			if (n < len)
+				lmu_wr(7, buf[n]);
+			else
+				lmu_wr(1, 0x04);	/* stop */
+			lmu_wr(3, 0x01);
+		}
+	} else if (isr && !(isr & 0x04)) {
+		lmu_wr(1, 0x04);
+	}
+	lmu_wait(0x04);
+	lmu_wr(3, 0x0f);
+	lmu_wr(0, oldmode);
+	IExec->Permit();
+	return n;
+}
+
+static int32 keylight_before = 8;	/* what the on/off key goes back to */
+
+static void keylight(uint16 key)
+{
+	int32 level = set_keylight >= 0 ? set_keylight : kept_keylight >= 0 ? kept_keylight : 0, now = level;
+	uint32 value;
+	uint8 cmd[3];
+	char text[64], *p = text;
+	int i;
+
+	switch (key) {
+	case KEY_KBDUP:
+		now = level + 1;
+		break;
+	case KEY_KBDDOWN:
+		now = level - 1;
+		break;
+	case KEY_KBDTOGGLE:
+		if (level > 0) {
+			keylight_before = level;
+			now = 0;
+		} else {
+			now = keylight_before;
+		}
+		break;
+	}
+	if (now > 16)
+		now = 16;
+	if (now < 0)
+		now = 0;
+	value = now * 0x1000;
+	if (value > 0xffff)
+		value = 0xffff;
+	cmd[0] = 0x01;
+	cmd[1] = value >> 8;
+	cmd[2] = value & 0xff;
+	i = lmu_write(cmd, 3);
+	if (verbose)
+		printf("keyboard light %ld -> %ld (%d bytes taken)\n", (long)level, (long)now, i);
+	if (i != 3) {
+		if (key != KEY_RESTORE)
+			notify("Keyboard light", "The light controller does not answer");
+		return;
+	}
+	if (key == KEY_RESTORE)
+		return;
+	set_keylight = now;
+	if (now == 0) {
+		strcpy(text, "Off");
+	} else {
+		p += sprintf(p, "%ld%%  ", (long)(now * 100 / 16));
+		for (i = 1; i <= 16; i++)
+			*p++ = i <= now ? '|' : '.';
+		*p = 0;
+	}
+	notify("Keyboard light", text);
 }
 
 /* ---- eject: TD_EJECT to the device a DOS device sits on ---- */
@@ -344,6 +560,8 @@ static void act(uint16 key)
 		eject();
 	else if (key == KEY_BRIGHTUP || key == KEY_BRIGHTDOWN)
 		brightness(key);
+	else if (key == KEY_KBDUP || key == KEY_KBDDOWN || key == KEY_KBDTOGGLE)
+		keylight(key);
 	else
 		volume(key);
 }
@@ -422,8 +640,8 @@ int main(int argc, char **argv)
 	memset(&nb, 0, sizeof(nb));
 	nb.nb_Version = NB_VERSION;
 	nb.nb_Name = "MediaKeys";
-	nb.nb_Title = "MediaKeys 1.1";
-	nb.nb_Descr = "Volume, brightness and eject keys";
+	nb.nb_Title = "MediaKeys 1.4";
+	nb.nb_Descr = "Volume, brightness, keyboard light, eject";
 	nb.nb_Unique = NBU_UNIQUE | NBU_NOTIFY;
 	nb.nb_Port = cxport;
 	if (!(broker = ICommodities->CxBroker(&nb, &cxerr)))
@@ -457,11 +675,22 @@ int main(int argc, char **argv)
 	handler_on = 1;
 	if (IApplication)
 		appid = IApplication->RegisterApplication("MediaKeys", REGAPP_URLIdentifier, "amigaos4-pbkbd.github.com",
-		    REGAPP_Description, "Volume, brightness and eject keys", REGAPP_NoIcon, TRUE, REGAPP_Hidden, TRUE,
+		    REGAPP_Description, "Volume, brightness, keyboard light, eject", REGAPP_NoIcon, TRUE, REGAPP_Hidden, TRUE,
 		    TAG_DONE);
 	ICommodities->ActivateCxObj(broker, TRUE);
 	if (verbose)
 		printf("MediaKeys running, eject device %s\n", cddevice);
+	/* the levels of before the last boot */
+	if ((kept_volume = load_level(VAR_VOLUME)) >= 0)
+		volume(KEY_RESTORE);
+	kept_brightness = load_level(VAR_BRIGHTNESS);
+	if (kept_brightness >= BRIGHT_MIN && kept_brightness <= 255)
+		brightness(KEY_RESTORE);
+	kept_keylight = load_level(VAR_KEYLIGHT);
+	if (kept_keylight > 16)
+		kept_keylight = -1;
+	if (kept_keylight > 0)		/* it is off after a boot anyway */
+		keylight(KEY_RESTORE);
 
 	while (running) {
 		if (verbose > 1)
@@ -514,10 +743,11 @@ int main(int argc, char **argv)
 			if (k & 0x8000) {
 				if ((k & 0x7fff) == held)
 					held = 0;
+				keep_levels();		/* once per press, when the key is let go */
 				continue;
 			}
 			act(k);
-			if (k == KEY_EJECT)
+			if (k == KEY_EJECT || k == KEY_KBDTOGGLE)
 				continue;
 			held = 0;
 			if (timer_pending) {

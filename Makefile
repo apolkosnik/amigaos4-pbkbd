@@ -6,7 +6,7 @@ SDK   ?=
 DEBUG ?= 0
 INC   := $(if $(SDK),-I$(SDK))
 
-all: pbkbd.usbfd kbprobe MediaKeys Backlight
+all: pbkbd.usbfd kbprobe MediaKeys Backlight lmu
 
 pbkbd.usbfd: pbkbd.c
 	$(CC) -O2 -Wall -std=gnu99 -ffreestanding -fno-builtin \
@@ -23,9 +23,12 @@ MediaKeys: mediakeys.c
 Backlight: backlight.c
 	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ backlight.c
 
+lmu: lmu.c
+	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ lmu.c
+
 # mkicon runs on the Amiga and writes MediaKeys.info (see README)
 mkicon: mkicon.c
 	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ mkicon.c
 
 clean:
-	rm -f pbkbd.usbfd kbprobe MediaKeys Backlight mkicon
+	rm -f pbkbd.usbfd kbprobe MediaKeys Backlight lmu mkicon

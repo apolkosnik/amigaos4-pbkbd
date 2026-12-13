@@ -13,10 +13,10 @@ eject keys do something.
 with AmigaOS 4.1 and USB stack 53.31. Tested there: typing, key repeat,
 CapsLock, NumLock and its light, the F-keys with and without Fn, loading
 at a cold boot, a clean stop when the USB stack is restarted; with
-`MediaKeys`, the volume keys, mute, brightness and eject. Not tested:
-other PowerBook models (their keyboards have other product IDs and are
-not matched), and the `pbkbd.fkeys` switch. Nothing acts on the
-keyboard-light keys yet.
+`MediaKeys`, the volume keys, mute, brightness, the keyboard light and
+eject. Not tested: other PowerBook models (their keyboards have other
+product IDs and are not matched), the `pbkbd.fkeys` switch, and the
+levels coming back after a reboot.
 
 ## What the driver does
 
@@ -59,6 +59,7 @@ input stream and acts on them, with a notification (Ringhio) for each:
 | volume up, down | the master volume of the `macmini.audio` AHI driver, 3 dB a step, repeating while held |
 | mute | master volume to zero, and back to where it was |
 | brightness up, down | the panel backlight level in the Mobility Radeon, 15 steps, never fully dark, repeating while held |
+| keyboard light off/on, down, up | the level of the keyboard light, 16 steps |
 | eject | `TD_EJECT` to the drive behind `CD0:` (tooltype or argument `CDDEVICE=<name>` for another) |
 
 The volume needs `macmini.audio` 6.6 or later
@@ -68,7 +69,7 @@ for keys: AHI sets it back to its preferences value every time a
 program allocates audio, so a change made through AHI is gone with the
 next sound. The driver therefore has a master volume of its own, a
 factor on AHI's volume, which `MediaKeys` reaches by opening the driver
-as a library. It starts at 100 % at every boot.
+as a library. In the driver it starts at 100 % at every boot.
 
 The backlight level is a field of the Radeon's `LVDS_GEN_CNTL` register
 (0x2d0): bits 8-15 are the level and bit 16 enables it. On the
@@ -77,6 +78,26 @@ the panel visibly follows a value written there; that is how the field
 was identified. The level is back at full after a reboot. `Backlight`
 is the command-line tool it was tried with (`Backlight`,
 `Backlight LEVEL=<0-255>`).
+
+The keyboard light belongs to the PowerBook's light controller. Open
+Firmware lists it as `/uni-n/i2c/i2c-bus@0/lmu-micro` (compatible
+`lmu-controller`, `reg` 0x84) on a `keywest-i2c` cell at 0xF8001000
+(`AAPL,address` 0xF8001003, `AAPL,address-step` 0x10), and its own
+`write-i2c` and `lmu-present?` words (`see` at the Open Firmware prompt)
+show how the cell is driven and that the chip is command-driven:
+written the byte 02, it answers with three bytes, here `01 14 03`. A
+plain read gives four 16-bit values: the two light sensors and, twice,
+their mean. The command for the keyboard light was found by trying
+command bytes 00 to 07 with a 16-bit value on the PowerBook5,7: **01
+followed by a 16-bit level** sets it, 0 is off. Nothing else in
+AmigaOS uses the chip; the light is off until `MediaKeys` sets it.
+`lmu` is the command-line tool for these experiments (`lmu REGS`,
+`lmu W=02 R=3`, `lmu R=8`, `lmu W=018000`).
+
+Volume, brightness and keyboard light are saved in the environment
+variables `MediaKeys.volume`, `MediaKeys.brightness` and
+`MediaKeys.keylight` (in ENVARC:) when a key is let go, and put back
+when `MediaKeys` starts.
 
 Copy `MediaKeys` and `MediaKeys.info` to `SYS:Utilities/Commodities/`
 and add it in Prefs/WBStartup. The icon is computed by `mkicon`, which
