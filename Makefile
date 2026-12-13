@@ -1,0 +1,21 @@
+# pbkbd.usbfd - PowerBook G4 keyboard driver for AmigaOS 4.1, and kbprobe.
+#   make CC=/opt/<toolchain>/bin/ppc-amigaos-gcc SDK=/path/to/SDK/Include/include_h
+# SDK must be 54.x (usb/eventhooks.h and the usbresource hook calls).
+CC    ?= ppc-amigaos-gcc
+SDK   ?=
+DEBUG ?= 0
+INC   := $(if $(SDK),-I$(SDK))
+
+all: pbkbd.usbfd kbprobe
+
+pbkbd.usbfd: pbkbd.c
+	$(CC) -O2 -Wall -std=gnu99 -ffreestanding -fno-builtin \
+	    -fno-tree-loop-distribute-patterns -fno-strict-aliasing -mcpu=powerpc \
+	    -Wno-deprecated-declarations -DPBKBD_DEBUG=$(DEBUG) $(INC) \
+	    -nostartfiles -nostdlib -o $@ pbkbd.c -lgcc
+
+kbprobe: kbprobe.c
+	$(CC) -O2 -Wno-deprecated-declarations $(INC) -o $@ kbprobe.c
+
+clean:
+	rm -f pbkbd.usbfd kbprobe
