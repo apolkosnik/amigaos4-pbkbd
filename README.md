@@ -15,8 +15,8 @@ CapsLock, NumLock and its light, the F-keys with and without Fn, loading
 at a cold boot, a clean stop when the USB stack is restarted; with
 `MediaKeys`, the volume keys, mute, brightness, the keyboard light and
 eject. Not tested: other PowerBook models (their keyboards have other
-product IDs and are not matched), the `pbkbd.fkeys` switch, and the
-levels coming back after a reboot.
+product IDs and are not matched) and the `pbkbd.fkeys` switch. The saved
+levels come back after a reboot.
 
 ## What the driver does
 
