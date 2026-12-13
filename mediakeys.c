@@ -36,12 +36,18 @@
 #include <proto/expansion.h>
 #include <libraries/application.h>
 #include <proto/application.h>
+#include <intuition/intuition.h>
+#include <intuition/screens.h>
+#include <graphics/rastport.h>
+#include <graphics/text.h>
+#include <proto/intuition.h>
+#include <proto/graphics.h>
 #include <interfaces/ahi_sub.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.8 (13.12.2026)";
+static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.9 (13.12.2026)";
 
 #define KEY_VOLUP   0xe9
 #define KEY_VOLDOWN 0xea
@@ -62,6 +68,9 @@ struct CommoditiesIFace *ICommodities;
 struct IconIFace *IIcon;
 struct Library *ApplicationBase;
 struct ApplicationIFace *IApplication;
+struct Library *IntuitionBase, *GfxBase;
+struct IntuitionIFace *IIntuition;
+struct GraphicsIFace *IGraphics;
 static uint32 appid;
 
 static int verbose;
@@ -152,12 +161,91 @@ static void keep_levels(void)
 	}
 }
 
-/* ---- a notification (Ringhio) for what a key did ---- */
+
+/* ---- what a key did, shown on the screen ----
+ *
+ * A small window without border in the lower part of the Workbench
+ * screen, redrawn in place while a key is held and closed OSD_TIME after
+ * the last change.  Ringhio's bubbles close and open again at every
+ * change, they are only used if the window cannot be opened.
+ */
+#define OSD_TIME 1500000	/* microseconds */
+
+static struct Window *osdwin;
+static struct TimeRequest *osdtr;	/* set up in main, replies to the timer port */
+static int osd_pending;
+
+static void osd_close(void)
+{
+	if (osdwin)
+		IIntuition->CloseWindow(osdwin);
+	osdwin = NULL;
+}
+
+static int osd_show(const char *title, const char *text)
+{
+	struct RastPort *rp;
+	struct TextFont *tf;
+	int32 w, h, x;
+
+	if (!IIntuition || !IGraphics || !osdtr)
+		return 0;
+	if (!osdwin) {
+		struct Screen *scr = IIntuition->LockPubScreen(NULL);
+
+		if (!scr)
+			return 0;
+		tf = scr->RastPort.Font;
+		w = (tf ? tf->tf_XSize : 8) * 40 + 24;
+		h = (tf ? tf->tf_YSize : 8) * 2 + 20;
+		if (w > scr->Width)
+			w = scr->Width;
+		osdwin = IIntuition->OpenWindowTags(NULL, WA_PubScreen, scr,
+		    WA_Left, (scr->Width - w) / 2, WA_Top, scr->Height - scr->Height / 5 - h,
+		    WA_Width, w, WA_Height, h, WA_Borderless, TRUE, WA_Activate, FALSE,
+		    WA_ToolBox, TRUE, WA_StayTop, TRUE, WA_RMBTrap, TRUE, WA_SmartRefresh, TRUE,
+		    TAG_DONE);
+		IIntuition->UnlockPubScreen(NULL, scr);
+		if (!osdwin)
+			return 0;
+	}
+	rp = osdwin->RPort;
+	tf = rp->Font;
+	w = osdwin->Width;
+	h = osdwin->Height;
+	IGraphics->SetDrMd(rp, JAM2);
+	IGraphics->SetAPen(rp, 1);
+	IGraphics->RectFill(rp, 0, 0, w - 1, h - 1);
+	IGraphics->SetAPen(rp, 2);
+	IGraphics->RectFill(rp, 2, 2, w - 3, h - 3);
+	IGraphics->SetAPen(rp, 1);
+	IGraphics->SetBPen(rp, 2);
+	x = (w - IGraphics->TextLength(rp, title, strlen(title))) / 2;
+	IGraphics->Move(rp, x > 6 ? x : 6, 7 + tf->tf_Baseline);
+	IGraphics->Text(rp, title, strlen(title));
+	x = (w - IGraphics->TextLength(rp, text, strlen(text))) / 2;
+	IGraphics->Move(rp, x > 6 ? x : 6, 13 + tf->tf_YSize + tf->tf_Baseline);
+	IGraphics->Text(rp, text, strlen(text));
+
+	if (osd_pending) {
+		if (!IExec->CheckIO((struct IORequest *)osdtr))
+			IExec->AbortIO((struct IORequest *)osdtr);
+		IExec->WaitIO((struct IORequest *)osdtr);
+	}
+	osdtr->Request.io_Command = TR_ADDREQUEST;
+	osdtr->Time.Seconds = OSD_TIME / 1000000;
+	osdtr->Time.Microseconds = OSD_TIME % 1000000;
+	IExec->SendIO((struct IORequest *)osdtr);
+	osd_pending = 1;
+	return 1;
+}
 
 static void notify(const char *title, const char *text)
 {
 	uint32 r;
 
+	if (osd_show(title, text))
+		return;
 	if (!IApplication || !appid)
 		return;
 	r = IApplication->Notify(appid, APPNOTIFY_Title, title, APPNOTIFY_Text, text,
@@ -630,6 +718,10 @@ int main(int argc, char **argv)
 	ApplicationBase = IExec->OpenLibrary("application.library", 53);
 	IApplication = ApplicationBase ?
 	    (struct ApplicationIFace *)IExec->GetInterface(ApplicationBase, "application", 2, NULL) : NULL;
+	IntuitionBase = IExec->OpenLibrary("intuition.library", 50);
+	GfxBase = IExec->OpenLibrary("graphics.library", 50);
+	IIntuition = IntuitionBase ? (struct IntuitionIFace *)IExec->GetInterface(IntuitionBase, "main", 1, NULL) : NULL;
+	IGraphics = GfxBase ? (struct GraphicsIFace *)IExec->GetInterface(GfxBase, "main", 1, NULL) : NULL;
 	read_args(argc, argv);
 	if (verbose) {
 		/* a program started with Run does not get the Shell's redirection */
@@ -645,7 +737,7 @@ int main(int argc, char **argv)
 	memset(&nb, 0, sizeof(nb));
 	nb.nb_Version = NB_VERSION;
 	nb.nb_Name = "MediaKeys";
-	nb.nb_Title = "MediaKeys 1.8";
+	nb.nb_Title = "MediaKeys 1.9";
 	nb.nb_Descr = "Volume, brightness, keyboard light, eject";
 	nb.nb_Unique = NBU_UNIQUE | NBU_NOTIFY;
 	nb.nb_Port = cxport;
@@ -664,6 +756,7 @@ int main(int argc, char **argv)
 	if (IExec->OpenDevice("timer.device", UNIT_MICROHZ, (struct IORequest *)tr, 0))
 		goto out;
 	timer_open = 1;
+	osdtr = IExec->AllocSysObjectTags(ASOT_IOREQUEST, ASOIOR_Duplicate, tr, TAG_DONE);
 	if ((sigbit = IExec->AllocSignal(-1)) < 0)
 		goto out;
 	maintask = IExec->FindTask(NULL);
@@ -726,6 +819,12 @@ int main(int argc, char **argv)
 			}
 		}
 
+		if (osd_pending && IExec->CheckIO((struct IORequest *)osdtr)) {
+			IExec->WaitIO((struct IORequest *)osdtr);
+			osd_pending = 0;
+			osd_close();
+		}
+
 		if (timer_pending && IExec->CheckIO((struct IORequest *)tr)) {
 			IExec->WaitIO((struct IORequest *)tr);
 			timer_pending = 0;
@@ -782,6 +881,22 @@ out:
 			IExec->AbortIO((struct IORequest *)tr);
 		IExec->WaitIO((struct IORequest *)tr);
 	}
+	if (osd_pending) {
+		if (!IExec->CheckIO((struct IORequest *)osdtr))
+			IExec->AbortIO((struct IORequest *)osdtr);
+		IExec->WaitIO((struct IORequest *)osdtr);
+	}
+	osd_close();
+	if (osdtr)
+		IExec->FreeSysObject(ASOT_IOREQUEST, osdtr);
+	if (IGraphics)
+		IExec->DropInterface((struct Interface *)IGraphics);
+	if (IIntuition)
+		IExec->DropInterface((struct Interface *)IIntuition);
+	if (GfxBase)
+		IExec->CloseLibrary(GfxBase);
+	if (IntuitionBase)
+		IExec->CloseLibrary(IntuitionBase);
 	if (appid)
 		IApplication->UnregisterApplication(appid, TAG_DONE);
 	if (IApplication)

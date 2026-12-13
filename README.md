@@ -52,7 +52,10 @@ AmigaOS's own driver keeps it.
 ## MediaKeys
 
 `MediaKeys` is a commodity that takes these consumer keys out of the
-input stream and acts on them, with a notification (Ringhio) for each:
+input stream and acts on them. What a key did is shown for a moment in
+a small window in the lower part of the Workbench screen (Ringhio's
+bubbles close and open again at every change, so they are only the
+fallback):
 
 | Key | Action |
 |---|---|
