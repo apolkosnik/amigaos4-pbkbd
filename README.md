@@ -78,8 +78,9 @@ was identified. The level is back at full after a reboot. `Backlight`
 is the command-line tool it was tried with (`Backlight`,
 `Backlight LEVEL=<0-255>`).
 
-Copy `MediaKeys` to `SYS:Utilities/Commodities/` and add it in
-Prefs/WBStartup. It works with any keyboard driver that sends these
+Copy `MediaKeys` and `MediaKeys.info` to `SYS:Utilities/Commodities/`
+and add it in Prefs/WBStartup. The icon is computed by `mkicon`, which
+runs on the Amiga (`mkicon SYS:Utilities/Commodities/MediaKeys`). It works with any keyboard driver that sends these
 consumer keys. Started from a Shell with `VERBOSE`, it logs what it
 does to `RAM:MediaKeys.log`.
 

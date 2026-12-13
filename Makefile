@@ -23,5 +23,9 @@ MediaKeys: mediakeys.c
 Backlight: backlight.c
 	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ backlight.c
 
+# mkicon runs on the Amiga and writes MediaKeys.info (see README)
+mkicon: mkicon.c
+	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ mkicon.c
+
 clean:
-	rm -f pbkbd.usbfd kbprobe MediaKeys Backlight
+	rm -f pbkbd.usbfd kbprobe MediaKeys Backlight mkicon
