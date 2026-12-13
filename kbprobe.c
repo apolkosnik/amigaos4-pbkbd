@@ -49,6 +49,9 @@ static void tracehook(struct Hook *hook, APTR object, struct USBIoTraceEventData
     /* not the hubs' one-byte status polls; only what the stack begins and replies */
     if (ev->EndPointNumber == 0x81 && ev->IoLength == 1)
         return;
+    /* the keyboard's endpoints only (and control transfers), not a mouse's stream */
+    if (ev->EndPointType == USBEPTT_INTERRUPT && ev->EndPointNumber != 0x83 && ev->EndPointNumber != 0x84)
+        return;
     if (ev->EndPointType == USBEPTT_INTERRUPT ? ev->TracePoint != USB_IOTRACE_POINT_END
         : (ev->TracePoint != USB_IOTRACE_POINT_END && ev->TracePoint != USB_IOTRACE_POINT_BEGIN))
         return;
@@ -100,12 +103,12 @@ static struct InputEvent *keyhandler(struct InputEvent *list, APTR data)
 
 int main(void)
 {
-    LONG args[3] = { 0, 0, 0 };
+    LONG args[4] = { 0, 0, 0, 0 };
     struct Library *resbase = NULL;
     struct Hook hook;
     ULONG hookkey = 0;
     uint32 tshown = 0;
-    struct RDArgs *rda = IDOS->ReadArgs("WATCH/K/N,LED/K/N,TRACE/S", args, NULL);
+    struct RDArgs *rda = IDOS->ReadArgs("WATCH/K/N,LED/K/N,TRACE/S,INJECT/K/N", args, NULL);
     struct MsgPort *port = IExec->CreateMsgPort();
     struct IORequest *req = IExec->CreateIORequest(port, sizeof(struct IORequest));
     struct UsbRawInterface *raw, *next, *third = NULL;
@@ -231,6 +234,20 @@ int main(void)
             ireq->io_Data = &is;
             IExec->DoIO((struct IORequest *)ireq);
             handler = 1;
+            {
+                /* the input handler chain, highest priority first */
+                struct List *hl = NULL;
+                struct Node *n;
+                ireq->io_Command = IND_GETHANDLERLIST;
+                ireq->io_Data = &hl;
+                ireq->io_Length = sizeof(hl);
+                if (!IExec->DoIO((struct IORequest *)ireq) && hl) {
+                    IExec->Forbid();
+                    for (n = hl->lh_Head; n->ln_Succ; n = n->ln_Succ)
+                        printf("handler pri %4d  %s\n", n->ln_Pri, n->ln_Name ? n->ln_Name : "(no name)");
+                    IExec->Permit();
+                }
+            }
         }
         ep = ifc ? IUSBSys->USBGetEndPoint(NULL, ifc, 0x84) : NULL;
         if (!ep && ifc)
@@ -255,6 +272,20 @@ int main(void)
                     printf(" %02x", buf[i]);
                 printf("\n");
                 continue;
+            }
+            if (args[3] && handler && (ticks == total - 10 || ticks == total - 12)) {
+                /* send a HID consumer key down, then up, the way a keyboard driver would */
+                struct InputEvent ie;
+                memset(&ie, 0, sizeof(ie));
+                ie.ie_Class = IECLASS_EXTENDEDRAWKEY;
+                ie.ie_SubClass = ticks == total - 10 ? IESUBCLASS_HID_CONSUMER_DOWN_RAWKEY : IESUBCLASS_HID_CONSUMER_UP_RAWKEY;
+                ie.ie_Code = (uint16)*(LONG *)args[3];
+                ie.ie_Qualifier = IEQUALIFIER_RELATIVEMOUSE;
+                ireq->io_Command = IND_ADDEVENT;
+                ireq->io_Data = &ie;
+                ireq->io_Length = sizeof(ie);
+                printf("%5.1f s  injected consumer key %03x: error %d\n", (total - ticks) / 10.0,
+                       (unsigned)*(LONG *)args[3], IExec->DoIO((struct IORequest *)ireq));
             }
             while (shown < keycount) {
                 if (keylog[shown] & 0x80000000)

@@ -6,38 +6,73 @@ aluminium PowerBook G4 (Apple "Internal Keyboard/Trackpad", USB ID
 nothing and the NumLock light on F6 is always on. This driver takes the
 keyboard in its place and fixes both.
 
-**Status:** experimental. Run on one 17" PowerBook G4 (PowerBook5,7)
-with AmigaOS 4.1 and USB stack 53.31: typing, key repeat, CapsLock, the
-NumLock light and Fn+F6 work, and the driver stops cleanly when the USB
-stack is restarted. Not tested: a cold boot with the installed driver,
-other PowerBook models (their keyboards have other product IDs and are
-not matched), and whether anything in AmigaOS reacts to the media-key
-events below.
+With it comes `MediaKeys`, a small commodity that makes the volume and
+eject keys do something.
 
-## What it does
+**Status:** experimental. Run on one 17" PowerBook G4 (PowerBook5,7)
+with AmigaOS 4.1 and USB stack 53.31. Tested there: typing, key repeat,
+CapsLock, NumLock and its light, the F-keys with and without Fn, loading
+at a cold boot, a clean stop when the USB stack is restarted; with
+`MediaKeys`, the volume keys, mute and eject. Not tested: other
+PowerBook models (their keyboards have other product IDs and are not
+matched), and the `pbkbd.fkeys` switch. Nothing acts on the brightness
+and keyboard-light keys yet.
+
+## What the driver does
 
 | Keys | Result |
 |---|---|
 | all ordinary keys | the normal raw key events, with the repeat delay and rate of the Input preferences |
 | Option, Command | Alt, Amiga |
 | CapsLock | toggles, and its light follows |
-| Fn+F6 | switches NumLock; the light on F6 is on only while it is on |
+| F6 | switches NumLock; the light on F6 is on only while it is on |
 | NumLock on, or Fn held | the keys with small keypad legends (7 8 9 0, U I O P, J K L ;, M . /) give the keypad keys printed on them |
+| F1, F2 | HID consumer keys 0x70, 0x6F (display brightness down, up) |
+| F3, F4, F5 | HID consumer keys 0xE2, 0xEA, 0xE9 (mute, volume down, up) |
+| F8, F9, F10 | HID consumer keys 0x7C, 0x7A, 0x79 (keyboard light off, down, up) |
+| eject | HID consumer key 0xB8 |
+| Fn+F1 to Fn+F10 | the plain function keys |
+| F7, F11, F12 | plain function keys, with or without Fn |
 | Fn+arrows | Home, End, PageUp, PageDown |
 | Fn+Delete | forward delete |
-| Fn+F1, Fn+F2 | HID consumer keys 0x70, 0x6F (display brightness down, up) |
-| Fn+F3, F4, F5 | HID consumer keys 0xE2, 0xEA, 0xE9 (mute, volume down, up) |
-| Fn+F8, F9, F10 | HID consumer keys 0x7C, 0x7A, 0x79 (keyboard light off, down, up) |
-| eject | HID consumer key 0xB8 |
-| F1 to F12 without Fn | unchanged |
+
+As on a Mac, the top-row keys do what is printed on them and Fn gives
+the function key. To have it the other way round, set the environment
+variable `pbkbd.fkeys` to `function` (`SetEnv SAVE pbkbd.fkeys function`);
+it is read when the keyboard is bound, at boot or `USBCtrl RESTART`.
 
 The consumer keys are sent as `IECLASS_EXTENDEDRAWKEY` events with the
 `IESUBCLASS_HID_CONSUMER_DOWN_RAWKEY` / `_UP_RAWKEY` subclasses. The
-driver only sends them; changing the volume or the backlight is left to
-whatever listens for them. Fn+F7 does nothing.
+driver only sends them; acting on them is left to whatever listens,
+such as `MediaKeys` below.
 
 The trackpad is not touched: the driver declines that interface and
 AmigaOS's own driver keeps it.
+
+## MediaKeys
+
+`MediaKeys` is a commodity that takes these consumer keys out of the
+input stream and acts on them, with a notification (Ringhio) for each:
+
+| Key | Action |
+|---|---|
+| volume up, down | the master volume of the `macmini.audio` AHI driver, 3 dB a step, repeating while held |
+| mute | master volume to zero, and back to where it was |
+| eject | `TD_EJECT` to the drive behind `CD0:` (tooltype or argument `CDDEVICE=<name>` for another) |
+
+The volume needs `macmini.audio` 6.6 or later
+(https://github.com/apolkosnik/amigaos4-macmini-audio), the AHI driver for the
+built-in audio of these Macs. AHI's own output volume can't be used
+for keys: AHI sets it back to its preferences value every time a
+program allocates audio, so a change made through AHI is gone with the
+next sound. The driver therefore has a master volume of its own, a
+factor on AHI's volume, which `MediaKeys` reaches by opening the driver
+as a library. It starts at 100 % at every boot.
+
+Copy `MediaKeys` to `SYS:Utilities/Commodities/` and add it in
+Prefs/WBStartup. It works with any keyboard driver that sends these
+consumer keys. Started from a Shell with `VERBOSE`, it logs what it
+does to `RAM:MediaKeys.log`.
 
 ## Install
 
@@ -58,6 +93,9 @@ RAM copy is gone and the stack falls back to the HID driver.
 ```
 make CC=/opt/<toolchain>/bin/ppc-amigaos-gcc SDK=/path/to/SDK/Include/include_h
 ```
+
+A new build of the driver only takes over after a reboot: the copy in
+memory stays loaded across `USBCtrl RESTART`.
 
 It needs the AmigaOS 4 SDK 54.x headers (`usb/eventhooks.h` for
 `kbprobe`). `make DEBUG=1` makes the driver report through
@@ -80,11 +118,17 @@ with the standard HID output report (`SET_REPORT`, one byte: bit 0
 NumLock, bit 1 CapsLock). The stock HID driver sends that report with
 the NumLock bit always set, which is why the light stays on.
 
+After a cold boot the keyboard is in the HID boot protocol (AmigaOS's
+boot keyboard driver has it first), and its reports then have no Fn
+byte. The driver asks for the report protocol (`SET_PROTOCOL` 1) when
+it starts.
+
 `kbprobe` is the tool these facts were found with. It lists the
 interfaces and their owners, prints the report descriptors, and with
-`WATCH=<seconds> TRACE` prints the raw key events and the USB
-transfers of the running system (through the USB stack's I/O trace
-hook), while the normal driver keeps working.
+`WATCH=<seconds> TRACE` prints the key events, the input handler chain
+and the keyboard's USB transfers on the running system (through the USB
+stack's I/O trace hook), while the normal driver keeps working.
+`INJECT=<usage>` sends a consumer key the way a driver would.
 
 ## Sources
 

@@ -8,9 +8,12 @@
  * eject-key interface) in its place and:
  *
  *   - turns the keyboard's reports into raw key events, with key repeat;
+ *   - makes F1-F10 do what is printed on them, as on a Mac: F6 switches
+ *     NumLock, the others and eject are sent as HID consumer keys
+ *     (brightness, volume, keyboard light); Fn+F-key is the plain F-key
+ *     (ENV:pbkbd.fkeys = "function" swaps the two);
  *   - adds the Fn layer: Fn+arrows are Home/End/PageUp/PageDown,
- *     Fn+Delete is forward delete, Fn+F6 switches NumLock, the other
- *     Fn+F-keys and eject are sent as HID consumer keys;
+ *     Fn+Delete is forward delete;
  *   - makes NumLock real: the keys with small keypad legends give keypad
  *     keys while it is on (or while Fn is held), and the light on F6
  *     shows it.
@@ -33,12 +36,13 @@
 #include <usb/usb.h>
 #include <usb/system.h>
 #include <proto/exec.h>
+#include <proto/dos.h>
 #include <proto/usbsys.h>
 
 #define LIBNAME  "pbkbd.usbfd"
 #define VERSION  1
-#define REVISION 0
-#define VSTRING  "pbkbd.usbfd 1.0 (13.12.2026)\r\n"
+#define REVISION 2
+#define VSTRING  "pbkbd.usbfd 1.2 (13.12.2026)\r\n"
 
 #ifndef PBKBD_DEBUG
 #define PBKBD_DEBUG 0
@@ -112,7 +116,7 @@ static const struct map fn_raw_map[] = {
 	{ 0, 0 }
 };
 
-/* Fn + key -> HID consumer usage, as printed on the F-keys */
+/* the F-keys' printed functions -> HID consumer usage */
 static const struct map fn_consumer_map[] = {
 	{ 0x3a, 0x70 }, { 0x3b, 0x6f },		/* F1, F2: display brightness down, up */
 	{ 0x3c, 0xe2 }, { 0x3d, 0xea }, { 0x3e, 0xe9 },	/* F3-F5: mute, volume down, up */
@@ -141,6 +145,7 @@ struct ctx {
 	uint16 quals;			/* modifier and lock qualifiers */
 	uint8 prev_mods;
 	uint8 caps, numlock;
+	uint8 fkeys_first;		/* plain F1-F10 are function keys, Fn gives what is printed */
 	struct key down[6];
 	uint8 prev1code, prev1qual, prev2code, prev2qual;
 	uint16 repeat;			/* raw key being repeated, or NOKEY */
@@ -279,6 +284,10 @@ static void set_leds(struct ctx *c)
 static void key_down(struct ctx *c, struct key *k, uint8 usage, int fn)
 {
 	uint16 code;
+	/* F1-F10: what is printed on the key, or the function key?  As on a
+	   Mac, the printed function comes first and Fn gives the F-key,
+	   unless the user asked for the opposite. */
+	int special = (usage >= 0x3a && usage <= 0x43) ? (c->fkeys_first ? fn : !fn) : 0;
 
 	k->usage = usage;
 	k->kind = K_NONE;
@@ -296,12 +305,12 @@ static void key_down(struct ctx *c, struct key *k, uint8 usage, int fn)
 		send_raw(c, 0x62, 0, 0);
 		return;
 	}
-	if (fn && usage == USAGE_F6) {
+	if (special && usage == USAGE_F6) {
 		c->numlock = !c->numlock;
 		set_leds(c);
 		return;
 	}
-	if (fn && (code = lookup(fn_consumer_map, usage)) != NOKEY) {
+	if (special && (code = lookup(fn_consumer_map, usage)) != NOKEY) {
 		k->kind = K_CONSUMER;
 		k->code = code;
 		send_consumer(c, code, 0);
@@ -387,6 +396,30 @@ static void do_report(struct ctx *c, const uint8 *r)
 
 /* ---- the driver process, one for each interface ---- */
 
+/* ENV:pbkbd.fkeys = "function" makes plain F1-F10 function keys.  Read
+ * when the keyboard is bound (boot, or USBCtrl RESTART). */
+static int fkeys_first(void)
+{
+	struct Library *dosbase = IExec->OpenLibrary("dos.library", 50);
+	struct DOSIFace *IDOS = dosbase ? (struct DOSIFace *)IExec->GetInterface(dosbase, "main", 1, NULL) : NULL;
+	char buf[16];
+	int r = 0;
+
+	if (IDOS) {
+		/* no "insert volume ENV:" requester if this runs before ENV: exists */
+		APTR oldwin = IDOS->SetProcWindow((APTR)-1);
+
+		buf[0] = 0;
+		if (IDOS->GetVar("pbkbd.fkeys", buf, sizeof(buf), 0) > 0)
+			r = (buf[0] | 0x20) == 'f';
+		IDOS->SetProcWindow(oldwin);
+		IExec->DropInterface((struct Interface *)IDOS);
+	}
+	if (dosbase)
+		IExec->CloseLibrary(dosbase);
+	return r;
+}
+
 static void run(struct USBFDStartupMsg *msg, struct USBSysIFace *IUSBSys, int keyboard)
 {
 	struct ctx ctx, *c = &ctx;
@@ -406,6 +439,8 @@ static void run(struct USBFDStartupMsg *msg, struct USBSysIFace *IUSBSys, int ke
 	c->IUSBSys = IUSBSys;
 	c->usbreq = msg->USBReq;
 	c->repeat = NOKEY;
+	if (keyboard)
+		c->fkeys_first = fkeys_first();
 
 	noteport = IExec->AllocSysObjectTags(ASOT_PORT, TAG_DONE);
 	auxport = IExec->AllocSysObjectTags(ASOT_PORT, TAG_DONE);	/* input.device replies */
@@ -438,8 +473,18 @@ static void run(struct USBFDStartupMsg *msg, struct USBSysIFace *IUSBSys, int ke
 		goto out;
 	}
 	DBG("%s interface claimed\n", keyboard ? "keyboard" : "eject");
-	if (keyboard)
+	if (keyboard) {
+		/* After a cold boot the boot keyboard driver has had the keyboard
+		   first and left it in the HID boot protocol, whose reports have a
+		   sixth key where the Fn byte is.  Ask for the report protocol. */
+		int32 err = IUSBSys->USBEPControlXfer(msg->USBReq, c->ep0, 0x0b /* SET_PROTOCOL */,
+		    USBSDT_DIR_HOSTTODEV | USBSDT_TYP_CLASS | USBSDT_REC_INTERFACE,
+		    1 /* report protocol */, 0 /* keyboard interface */, NULL, 0, TAG_DONE);
+
+		if (err)
+			DBG("SET_PROTOCOL failed, error %ld\n", err);
 		set_leds(c);	/* both lights off */
+	}
 
 	usbsig = 1UL << usbport->mp_SigBit;
 	notesig = 1UL << noteport->mp_SigBit;
