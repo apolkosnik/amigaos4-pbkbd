@@ -109,7 +109,8 @@ when `MediaKeys` starts.
 For keyboards without such keys, `MediaKeys` also takes Ctrl-Alt with
 the cursor keys (up and down: volume, right and left: brightness), M
 (mute) and E (eject). The tooltype or argument `NOHOTKEYS` turns that
-off. The stock `hid.usbfd` passes a USB keyboard's own consumer keys on
+off. Volume and brightness by hot key were tried on a 15" PowerBook
+with a USB keyboard. The stock `hid.usbfd` passes a USB keyboard's own consumer keys on
 in the same form (seen with a Logitech receiver: usage 0x223), so
 volume keys on such a keyboard need no driver of ours.
 
