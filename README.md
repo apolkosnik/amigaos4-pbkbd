@@ -106,6 +106,17 @@ variables `MediaKeys.volume`, `MediaKeys.brightness` and
 `MediaKeys.keylight` (in ENVARC:) when a key is let go, and put back
 when `MediaKeys` starts.
 
+For keyboards without such keys, `MediaKeys` also takes Ctrl-Alt with
+the cursor keys (up and down: volume, right and left: brightness), M
+(mute) and E (eject). The tooltype or argument `NOHOTKEYS` turns that
+off. The stock `hid.usbfd` passes a USB keyboard's own consumer keys on
+in the same form (seen with a Logitech receiver: usage 0x223), so
+volume keys on such a keyboard need no driver of ours.
+
+`keywatch [seconds]` lists every key event input.device hands out, with
+class, code and qualifiers: the way to find out what a keyboard's
+special keys send.
+
 Copy `MediaKeys` and `MediaKeys.info` to `SYS:Utilities/Commodities/`
 and add it in Prefs/WBStartup. The icon is computed by `mkicon`, which
 runs on the Amiga (`mkicon SYS:Utilities/Commodities/MediaKeys`). It works with any keyboard driver that sends these

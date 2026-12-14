@@ -6,7 +6,7 @@ SDK   ?=
 DEBUG ?= 0
 INC   := $(if $(SDK),-I$(SDK))
 
-all: pbkbd.usbfd kbprobe MediaKeys Backlight lmu
+all: pbkbd.usbfd kbprobe MediaKeys Backlight lmu keywatch
 
 pbkbd.usbfd: pbkbd.c
 	$(CC) -O2 -Wall -std=gnu99 -ffreestanding -fno-builtin \
@@ -23,6 +23,9 @@ MediaKeys: mediakeys.c
 Backlight: backlight.c
 	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ backlight.c
 
+keywatch: keywatch.c
+	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ keywatch.c
+
 lmu: lmu.c
 	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ lmu.c
 
@@ -31,4 +34,4 @@ mkicon: mkicon.c
 	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ mkicon.c
 
 clean:
-	rm -f pbkbd.usbfd kbprobe MediaKeys Backlight lmu mkicon
+	rm -f pbkbd.usbfd kbprobe MediaKeys Backlight lmu keywatch mkicon

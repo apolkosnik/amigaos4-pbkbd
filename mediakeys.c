@@ -14,6 +14,8 @@
  * Start it from WBStartup.  Tooltypes / arguments:
  *   CDDEVICE=<dos device>   the drive to eject, default CD0
  *   VERBOSE                 log what it does to RAM:MediaKeys.log (Shell only)
+ *   NOHOTKEYS               no Ctrl-Alt hot keys (cursor keys: volume and
+ *                           brightness, M: mute, E: eject)
  */
 #include <exec/exec.h>
 #include <exec/interrupts.h>
@@ -47,7 +49,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.10 (13.12.2026)";
+static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.11 (13.12.2026)";
 
 #define KEY_VOLUP   0xe9
 #define KEY_VOLDOWN 0xea
@@ -91,6 +93,64 @@ static int wanted(uint16 usage)
 	    usage == KEY_KBDUP || usage == KEY_KBDDOWN || usage == KEY_KBDTOGGLE;
 }
 
+/* Hot keys, for keyboards without such keys: Ctrl-Alt with these. */
+static int hotkeys = 1;
+static const struct { uint8 raw; uint16 usage; } hotmap[] = {
+	{ 0x4c, KEY_VOLUP },		/* cursor up */
+	{ 0x4d, KEY_VOLDOWN },		/* cursor down */
+	{ 0x4e, KEY_BRIGHTUP },		/* cursor right */
+	{ 0x4f, KEY_BRIGHTDOWN },	/* cursor left */
+	{ 0x37, KEY_MUTE },		/* M */
+	{ 0x12, KEY_EJECT },		/* E */
+};
+static uint8 hotdown = 0xff;	/* the raw code of the hot key that is down, 0xff = none */
+
+static void put_key(uint16 k)
+{
+	if (keyhead - keytail < 32) {
+		keyq[keyhead & 31] = k;
+		keyhead++;
+	}
+	IExec->Signal(maintask, keysig);
+}
+
+static int hotkey(struct InputEvent *ev)
+{
+	uint8 raw = ev->ie_Code & 0x7f;
+	uint16 q = ev->ie_Qualifier;
+	unsigned i;
+
+	if (ev->ie_Code & IECODE_UP_PREFIX) {
+		/* the release counts even if Ctrl or Alt went up first */
+		if (raw != hotdown)
+			return 0;
+		hotdown = 0xff;
+	} else {
+		if (!(q & IEQUALIFIER_CONTROL) || !(q & (IEQUALIFIER_LALT | IEQUALIFIER_RALT)) ||
+		    (q & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT | IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)))
+			return 0;
+	}
+	for (i = 0; i < sizeof(hotmap) / sizeof(hotmap[0]); i++)
+		if (hotmap[i].raw == raw)
+			break;
+	if (i == sizeof(hotmap) / sizeof(hotmap[0]))
+		return 0;
+	if (ev->ie_Code & IECODE_UP_PREFIX) {
+		put_key(hotmap[i].usage | 0x8000);
+	} else if (!(q & IEQUALIFIER_REPEAT)) {	/* MediaKeys repeats by itself */
+		if (hotdown != 0xff && hotdown != raw) {
+			unsigned j;
+
+			for (j = 0; j < sizeof(hotmap) / sizeof(hotmap[0]); j++)
+				if (hotmap[j].raw == hotdown)
+					put_key(hotmap[j].usage | 0x8000);
+		}
+		hotdown = raw;
+		put_key(hotmap[i].usage);
+	}
+	return 1;
+}
+
 static struct InputEvent *handler(struct InputEvent *list, APTR data)
 {
 	struct InputEvent *ev;
@@ -98,6 +158,10 @@ static struct InputEvent *handler(struct InputEvent *list, APTR data)
 	for (ev = list; ev; ev = ev->ie_NextEvent) {
 		int up;
 
+		if (active && hotkeys && ev->ie_Class == IECLASS_RAWKEY && hotkey(ev)) {
+			ev->ie_Class = IECLASS_NULL;
+			continue;
+		}
 		if (!active || ev->ie_Class != IECLASS_EXTENDEDRAWKEY)
 			continue;
 		if (ev->ie_SubClass == IESUBCLASS_HID_CONSUMER_DOWN_RAWKEY)
@@ -108,12 +172,8 @@ static struct InputEvent *handler(struct InputEvent *list, APTR data)
 			continue;
 		if (!wanted(ev->ie_Code))
 			continue;
-		if (keyhead - keytail < 32) {
-			keyq[keyhead & 31] = ev->ie_Code | (up ? 0x8000 : 0);
-			keyhead++;
-		}
+		put_key(ev->ie_Code | (up ? 0x8000 : 0));
 		ev->ie_Class = IECLASS_NULL;
-		IExec->Signal(maintask, keysig);
 	}
 	return list;
 }
@@ -676,17 +736,20 @@ static void read_args(int argc, char **argv)
 
 			if (s && *s)
 				strncpy(cddevice, s, sizeof(cddevice) - 1);
+			if (IIcon->FindToolType(dob->do_ToolTypes, "NOHOTKEYS"))
+				hotkeys = 0;
 			IIcon->FreeDiskObject(dob);
 		}
 		IDOS->SetCurrentDir(old);
 	} else {
-		LONG args[2] = { 0, 0 };
-		struct RDArgs *rda = IDOS->ReadArgs("CDDEVICE/K,VERBOSE/S", args, NULL);
+		LONG args[3] = { 0, 0, 0 };
+		struct RDArgs *rda = IDOS->ReadArgs("CDDEVICE/K,VERBOSE/S,NOHOTKEYS/S", args, NULL);
 
 		if (rda) {
 			if (args[0])
 				strncpy(cddevice, (char *)args[0], sizeof(cddevice) - 1);
 			verbose = args[1] != 0;
+			hotkeys = args[2] == 0;
 			IDOS->FreeArgs(rda);
 		}
 	}
@@ -737,7 +800,7 @@ int main(int argc, char **argv)
 	memset(&nb, 0, sizeof(nb));
 	nb.nb_Version = NB_VERSION;
 	nb.nb_Name = "MediaKeys";
-	nb.nb_Title = "MediaKeys 1.10";
+	nb.nb_Title = "MediaKeys 1.11";
 	nb.nb_Descr = "Volume, brightness, keyboard light, eject";
 	nb.nb_Unique = NBU_UNIQUE | NBU_NOTIFY;
 	nb.nb_Port = cxport;
