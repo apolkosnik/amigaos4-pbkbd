@@ -6,7 +6,7 @@ SDK   ?=
 DEBUG ?= 0
 INC   := $(if $(SDK),-I$(SDK))
 
-all: pbkbd.usbfd kbprobe MediaKeys Backlight lmu keywatch
+all: pbkbd.usbfd pbtrack.usbfd kbprobe MediaKeys PowerSave Backlight lmu keywatch
 
 pbkbd.usbfd: pbkbd.c
 	$(CC) -O2 -Wall -std=gnu99 -ffreestanding -fno-builtin \
@@ -14,11 +14,20 @@ pbkbd.usbfd: pbkbd.c
 	    -Wno-deprecated-declarations -DPBKBD_DEBUG=$(DEBUG) $(INC) \
 	    -nostartfiles -nostdlib -o $@ pbkbd.c -lgcc
 
+pbtrack.usbfd: pbtrack.c
+	$(CC) -O2 -Wall -std=gnu99 -ffreestanding -fno-builtin \
+	    -fno-tree-loop-distribute-patterns -fno-strict-aliasing -mcpu=powerpc \
+	    -Wno-deprecated-declarations $(INC) \
+	    -nostartfiles -nostdlib -o $@ pbtrack.c -lgcc
+
 kbprobe: kbprobe.c
 	$(CC) -O2 -Wno-deprecated-declarations $(INC) -o $@ kbprobe.c
 
 MediaKeys: mediakeys.c
 	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ mediakeys.c
+
+PowerSave: powersave.c
+	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ powersave.c
 
 Backlight: backlight.c
 	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ backlight.c
@@ -34,4 +43,4 @@ mkicon: mkicon.c
 	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ mkicon.c
 
 clean:
-	rm -f pbkbd.usbfd kbprobe MediaKeys Backlight lmu keywatch mkicon
+	rm -f pbkbd.usbfd pbtrack.usbfd kbprobe MediaKeys PowerSave Backlight lmu keywatch mkicon

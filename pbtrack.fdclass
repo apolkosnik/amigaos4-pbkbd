@@ -1,0 +1,9 @@
+FUNCTIONDRIVER
+NAME      "PowerBook trackpad driver"
+VENDOR    0x05AC
+PRODUCT   0x020E
+CLASS     0x03
+TYPE      INTERFACE
+PRI       19
+STACK     32768
+DRIVER    "pbtrack.usbfd"
