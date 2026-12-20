@@ -11,7 +11,7 @@
  *   keyboard light off, down, up   the PowerBook's light controller
  *   eject                          TD_EJECT to the drive behind CD0:
  *
- * Start it from WBStartup.  Tooltypes / arguments:
+ * Start it from S:User-Startup (Run >NIL:) or WBStartup.  Tooltypes / arguments:
  *   CDDEVICE=<dos device>   the drive to eject, default CD0
  *   VERBOSE                 log what it does to RAM:MediaKeys.log (Shell only)
  *   NOHOTKEYS               no Ctrl-Alt hot keys (cursor keys: volume and

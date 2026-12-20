@@ -119,7 +119,17 @@ class, code and qualifiers: the way to find out what a keyboard's
 special keys send.
 
 Copy `MediaKeys` and `MediaKeys.info` to `SYS:Utilities/Commodities/`
-and add it in Prefs/WBStartup. The icon is computed by `mkicon`, which
+and start it from `S:User-Startup`, so the keys work as soon as the
+system is up rather than only after Workbench has started everything
+in WBStartup:
+
+```
+If EXISTS SYS:Utilities/Commodities/MediaKeys
+  Run >NIL: SYS:Utilities/Commodities/MediaKeys
+EndIf
+```
+
+It needs no Workbench. (From WBStartup it works too, only later.) The icon is computed by `mkicon`, which
 runs on the Amiga (`mkicon SYS:Utilities/Commodities/MediaKeys`). It works with any keyboard driver that sends these
 consumer keys. Started from a Shell with `VERBOSE`, it logs what it
 does to `RAM:MediaKeys.log`.
