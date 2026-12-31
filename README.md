@@ -89,8 +89,9 @@ Firmware lists it as `/uni-n/i2c/i2c-bus@0/lmu-micro` (compatible
 `write-i2c` and `lmu-present?` words (`see` at the Open Firmware prompt)
 show how the cell is driven and that the chip is command-driven:
 written the byte 02, it answers with three bytes, here `01 14 03`. A
-plain read gives four 16-bit values: the two light sensors and, twice,
-their mean. The command for the keyboard light was found by trying
+plain read gives four 16-bit values: the light sensors under the right
+and the left speaker grille and, twice, a mean. A sensor has two ranges:
+with bit 10 set, the other ten bits count about 16 times as much. The command for the keyboard light was found by trying
 command bytes 00 to 07 with a 16-bit value on the PowerBook5,7: **01
 followed by a 16-bit level** sets it, 0 is off. The light is
 full at `0ff0`: larger values look the same, and `ffff` turns it off.
@@ -125,6 +126,24 @@ unless you ask for it:
 ```
 Run >NIL: SYS:Utilities/Commodities/MediaKeys FKEYS
 ```
+
+### AUTOLIGHT
+
+On a PowerBook5,7 the tooltype or argument `AUTOLIGHT` (1.13) lets the
+display follow the light in the room and lights the keyboard in the dark:
+
+```
+Run >NIL: SYS:Utilities/Commodities/MediaKeys AUTOLIGHT
+```
+
+It looks at the two light sensors once a second, takes the brighter one (a
+hand may lie on the other) and moves the level slowly: about a quarter of
+full brightness when it is very dark, two thirds in the evening with a desk
+lamp, full in daylight. What you change with the brightness keys is added
+to that from then on and kept in `MediaKeys.autolight`. The keyboard's
+light comes on when it gets dark and goes off in lamp light, at the level
+last set by the keys. Without the sensors nothing happens. The code is in
+`autolight.h`; tried on one PowerBook5,7 only.
 
 ### Power Mac G5
 

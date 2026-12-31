@@ -20,6 +20,8 @@
  *   VERBOSE                 log what it does to RAM:MediaKeys.log (Shell only)
  *   NOHOTKEYS               no Ctrl-Alt hot keys (cursor keys: volume and
  *                           brightness, M: mute, E: eject)
+ *   AUTOLIGHT               PowerBook5,7: the display follows the light in the
+ *                           room, and the keyboard is lit in the dark (autolight.h)
  *   FKEYS                   F10, F11, F12 without a qualifier: mute, volume
  *                           down, volume up, as printed on Apple's aluminium
  *                           USB keyboard, which sends plain function keys
@@ -56,7 +58,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.12 (30.12.2026)";
+static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.13 (31.12.2026)";
 
 #define KEY_VOLUP   0xe9
 #define KEY_VOLDOWN 0xea
@@ -230,6 +232,8 @@ static struct InputEvent *handler(struct InputEvent *list, APTR data)
 static int32 set_volume = -1, set_brightness = -1;	/* what the keys last set, -1 = nothing */
 static int32 kept_volume = -1, kept_brightness = -1;	/* what is in the variables */
 static int32 set_keylight = -1, kept_keylight = -1;	/* keyboard light, in steps 0-6 */
+#define VAR_AUTOLIGHT  "MediaKeys.autolight"
+static int32 set_auto = -1, kept_auto = -1;	/* AUTOLIGHT: what the keys added to its level, + 256 */
 
 static int32 load_level(const char *name)
 {
@@ -261,6 +265,11 @@ static void keep_levels(void)
 		sprintf(buf, "%ld", (long)set_keylight);
 		IDOS->SetVar(VAR_KEYLIGHT, buf, -1, GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
 		kept_keylight = set_keylight;
+	}
+	if (set_auto >= 0 && set_auto != kept_auto) {
+		sprintf(buf, "%ld", (long)set_auto);
+		IDOS->SetVar(VAR_AUTOLIGHT, buf, -1, GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
+		kept_auto = set_auto;
 	}
 }
 
@@ -633,15 +642,63 @@ static int lmu_write(const uint8 *buf, int len)
 	return n;
 }
 
+/* read the light controller; the number of bytes that came */
+static int lmu_read(uint8 *buf, int len)
+{
+	uint8 isr, oldmode;
+	int n = 0;
+
+	IExec->Forbid();
+	oldmode = lmu_rd(0);
+	lmu_wr(0, 0x04);
+	lmu_wr(5, LMU_ADDR | 1);
+	lmu_wr(3, 0x0f);
+	lmu_wr(1, 0x02 | (len > 1 ? 0x01 : 0));	/* send the address, acknowledge what comes */
+	isr = lmu_wait(0x02);
+	if ((isr & 0x02) && (lmu_rd(2) & 0x02)) {
+		lmu_wr(3, 0x02);
+		while (n < len) {
+			isr = lmu_wait(0x01 | 0x04);
+			if (!(isr & 0x01))
+				break;
+			buf[n++] = lmu_rd(7);
+			if (n == len - 1)
+				lmu_wr(1, 0);		/* not the last byte */
+			else if (n == len)
+				lmu_wr(1, 0x04);	/* stop */
+			lmu_wr(3, 0x01);
+		}
+	} else if (isr && !(isr & 0x04)) {
+		lmu_wr(1, 0x04);
+	}
+	lmu_wait(0x04);
+	lmu_wr(3, 0x0f);
+	lmu_wr(0, oldmode);
+	IExec->Permit();
+	return n;
+}
+
 #define KL_STEPS 6
+
+/* a step of the keyboard light as the controller's level; 3 = taken */
+static int keylight_put(int32 step)
+{
+	uint32 value = step > 0 ? 0x40u << step : 0;	/* below 0080 the keys stay dark */
+	uint8 cmd[3];
+
+	if (value > 0xff0)
+		value = 0xff0;
+	cmd[0] = 0x01;
+	cmd[1] = value >> 8;
+	cmd[2] = value & 0xff;
+	return lmu_write(cmd, 3);
+}
 
 static int32 keylight_before = KL_STEPS / 2;	/* what the on/off key goes back to */
 
 static void keylight(uint16 key)
 {
 	int32 level = set_keylight >= 0 ? set_keylight : kept_keylight >= 0 ? kept_keylight : 0, now = level;
-	uint32 value;
-	uint8 cmd[3];
 	char text[64], *p = text;
 	int i;
 
@@ -668,13 +725,7 @@ static void keylight(uint16 key)
 	/* The light is full at 0ff0 and no brighter above it; ffff turns it
 	 * off.  Each step doubles the level: smaller steps cannot be told
 	 * apart at the bright end. */
-	value = now ? 0x40u << now : 0;	/* below 0080 the keys stay dark */
-	if (value > 0xff0)
-		value = 0xff0;
-	cmd[0] = 0x01;
-	cmd[1] = value >> 8;
-	cmd[2] = value & 0xff;
-	i = lmu_write(cmd, 3);
+	i = keylight_put(now);
 	if (verbose)
 		printf("keyboard light %ld -> %ld (%d bytes taken)\n", (long)level, (long)now, i);
 	if (i != 3) {
@@ -761,6 +812,8 @@ static void eject(void)
 		IExec->FreeSysObject(ASOT_PORT, port);
 }
 
+#include "autolight.h"
+
 static void act(uint16 key)
 {
 	if (key != KEY_RESTORE && !wanted(key))
@@ -769,8 +822,10 @@ static void act(uint16 key)
 		eject();
 	else if (key == KEY_BRIGHTUP || key == KEY_BRIGHTDOWN)
 		brightness(key);
-	else if (key == KEY_KBDUP || key == KEY_KBDDOWN || key == KEY_KBDTOGGLE)
+	else if (key == KEY_KBDUP || key == KEY_KBDDOWN || key == KEY_KBDTOGGLE) {
 		keylight(key);
+		auto_keys_touched();
+	}
 	else
 		volume(key);
 }
@@ -794,14 +849,16 @@ static void read_args(int argc, char **argv)
 				strncpy(cddevice, s, sizeof(cddevice) - 1);
 			if (IIcon->FindToolType(dob->do_ToolTypes, "NOHOTKEYS"))
 				hotkeys = 0;
+			if (IIcon->FindToolType(dob->do_ToolTypes, "AUTOLIGHT"))
+				autolight = 1;
 			if (IIcon->FindToolType(dob->do_ToolTypes, "FKEYS"))
 				fkeys = 1;
 			IIcon->FreeDiskObject(dob);
 		}
 		IDOS->SetCurrentDir(old);
 	} else {
-		LONG args[4] = { 0, 0, 0, 0 };
-		struct RDArgs *rda = IDOS->ReadArgs("CDDEVICE/K,VERBOSE/S,NOHOTKEYS/S,FKEYS/S", args, NULL);
+		LONG args[5] = { 0, 0, 0, 0, 0 };
+		struct RDArgs *rda = IDOS->ReadArgs("CDDEVICE/K,VERBOSE/S,NOHOTKEYS/S,FKEYS/S,AUTOLIGHT/S", args, NULL);
 
 		if (rda) {
 			if (args[0])
@@ -809,6 +866,7 @@ static void read_args(int argc, char **argv)
 			verbose = args[1] != 0;
 			hotkeys = args[2] == 0;
 			fkeys = args[3] != 0;
+			autolight = args[4] != 0;
 			IDOS->FreeArgs(rda);
 		}
 	}
@@ -860,7 +918,7 @@ int main(int argc, char **argv)
 	memset(&nb, 0, sizeof(nb));
 	nb.nb_Version = NB_VERSION;
 	nb.nb_Name = "MediaKeys";
-	nb.nb_Title = "MediaKeys 1.12";
+	nb.nb_Title = "MediaKeys 1.13";
 	nb.nb_Descr = g5 ? "Volume, eject" : "Volume, brightness, keyboard light, eject";
 	nb.nb_Unique = NBU_UNIQUE | NBU_NOTIFY;
 	nb.nb_Port = cxport;
@@ -912,10 +970,13 @@ int main(int argc, char **argv)
 		kept_keylight = KL_STEPS;
 	if (kept_keylight > 0)		/* it is off after a boot anyway */
 		keylight(KEY_RESTORE);
+	if (autolight && !g5)
+		auto_start(tr);
 
 	while (running) {
 		if (verbose > 1)
 			printf("waiting, head %lu tail %lu\n", (unsigned long)keyhead, (unsigned long)keytail);
+		auto_arm();
 		got = IExec->Wait(keysig | (1UL << cxport->mp_SigBit) | (1UL << timerport->mp_SigBit) |
 		    SIGBREAKF_CTRL_C);
 		if (got & SIGBREAKF_CTRL_C)
@@ -942,6 +1003,7 @@ int main(int argc, char **argv)
 			}
 		}
 
+		auto_tick();
 		if (osd_pending && IExec->CheckIO((struct IORequest *)osdtr)) {
 			IExec->WaitIO((struct IORequest *)osdtr);
 			osd_pending = 0;
@@ -1009,6 +1071,7 @@ out:
 			IExec->AbortIO((struct IORequest *)osdtr);
 		IExec->WaitIO((struct IORequest *)osdtr);
 	}
+	auto_stop();
 	osd_close();
 	if (osdtr)
 		IExec->FreeSysObject(ASOT_IOREQUEST, osdtr);

@@ -23,7 +23,7 @@ pbtrack.usbfd: pbtrack.c
 kbprobe: kbprobe.c
 	$(CC) -O2 -Wno-deprecated-declarations $(INC) -o $@ kbprobe.c
 
-MediaKeys: mediakeys.c
+MediaKeys: mediakeys.c autolight.h
 	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ mediakeys.c
 
 PowerSave: powersave.c pmuio.h pmu_switches.h
