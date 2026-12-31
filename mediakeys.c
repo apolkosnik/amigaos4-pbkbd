@@ -721,6 +721,12 @@ static void eject(void)
 	if (!devname[0]) {
 		if (verbose)
 			printf("no device behind %s:\n", cddevice);
+		{
+			char text[64];
+
+			sprintf(text, "No drive %s:", cddevice);
+			notify("Eject", text);
+		}
 		return;
 	}
 	port = IExec->AllocSysObjectTags(ASOT_PORT, TAG_DONE);
@@ -741,8 +747,13 @@ static void eject(void)
 			notify("Eject", text);
 		}
 		IExec->CloseDevice((struct IORequest *)io);
-	} else if (verbose) {
-		printf("can't open %s unit %lu\n", devname, (unsigned long)unit);
+	} else {
+		char text[64];
+
+		if (verbose)
+			printf("can't open %s unit %lu\n", devname, (unsigned long)unit);
+		sprintf(text, "%s: can't open the drive", cddevice);
+		notify("Eject", text);
 	}
 	if (io)
 		IExec->FreeSysObject(ASOT_IOREQUEST, io);

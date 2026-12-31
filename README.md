@@ -63,7 +63,7 @@ fallback):
 | mute | master volume to zero, and back to where it was |
 | brightness up, down | the panel backlight level in the Mobility Radeon, 15 steps, never fully dark, repeating while held |
 | keyboard light off/on, down, up | the level of the keyboard light, 6 steps |
-| eject | `TD_EJECT` to the drive behind `CD0:` (tooltype or argument `CDDEVICE=<name>` for another) |
+| eject | `TD_EJECT` to the drive behind `CD0:` (tooltype or argument `CDDEVICE=<name>` for another); without such a drive it says so |
 
 The volume needs `macmini.audio` 6.6 or later
 (https://github.com/apolkosnik/amigaos4-macmini-audio), the AHI driver for the
