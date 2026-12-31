@@ -114,6 +114,27 @@ with a USB keyboard. The stock `hid.usbfd` passes a USB keyboard's own consumer 
 in the same form (seen with a Logitech receiver: usage 0x223), so
 volume keys on such a keyboard need no driver of ours.
 
+Apple's aluminium USB keyboard (05AC:0220) is different: with the stock
+driver its mute, volume down and volume up keys arrive as plain F10, F11
+and F12, with or without Fn. Only its eject key comes as a consumer key.
+The tooltype or argument `FKEYS` makes `MediaKeys` take these three keys
+when no qualifier is held, from every keyboard. Programs then don't see
+them any more, except together with Shift, Ctrl, Alt or Amiga. It is off
+unless you ask for it:
+
+```
+Run >NIL: SYS:Utilities/Commodities/MediaKeys FKEYS
+```
+
+### Power Mac G5
+
+**Use version 1.12 or later on a G5, not an older one.** The registers
+behind the brightness and keyboard light keys belong to other chips there
+(the graphics card and the system controller). 1.12 recognises a G5 by its
+processor and leaves those keys alone. The volume keys use `g5.audio`, the
+G5 variant of the sound driver, from the same repository as
+`macmini.audio`. Tried on a PowerMac11,2.
+
 `keywatch [seconds]` lists every key event input.device hands out, with
 class, code and qualifiers: the way to find out what a keyboard's
 special keys send.

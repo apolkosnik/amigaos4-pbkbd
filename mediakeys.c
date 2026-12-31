@@ -5,17 +5,24 @@
  * the PowerBook's Fn+F-keys and its eject key):
  *
  *   volume up, volume down, mute   the master volume of the macmini.audio
- *                                  AHI driver (6.6 or later)
+ *                                  AHI driver (6.6 or later; g5.audio on a
+ *                                  Power Mac G5)
  *   brightness up, down            the panel backlight level in a Mobility
  *                                  Radeon (PowerBook G4)
  *   keyboard light off, down, up   the PowerBook's light controller
  *   eject                          TD_EJECT to the drive behind CD0:
+ *
+ * On a Power Mac G5 the brightness and keyboard light keys are left alone:
+ * the registers behind them belong to other chips there.
  *
  * Start it from S:User-Startup (Run >NIL:) or WBStartup.  Tooltypes / arguments:
  *   CDDEVICE=<dos device>   the drive to eject, default CD0
  *   VERBOSE                 log what it does to RAM:MediaKeys.log (Shell only)
  *   NOHOTKEYS               no Ctrl-Alt hot keys (cursor keys: volume and
  *                           brightness, M: mute, E: eject)
+ *   FKEYS                   F10, F11, F12 without a qualifier: mute, volume
+ *                           down, volume up, as printed on Apple's aluminium
+ *                           USB keyboard, which sends plain function keys
  */
 #include <exec/exec.h>
 #include <exec/interrupts.h>
@@ -49,7 +56,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.11 (13.12.2026)";
+static const char version[] __attribute__((used)) = "$VER: MediaKeys 1.12 (30.12.2026)";
 
 #define KEY_VOLUP   0xe9
 #define KEY_VOLDOWN 0xea
@@ -86,10 +93,30 @@ static volatile uint16 keyq[32];	/* usage, bit 15 = released */
 static volatile uint32 keyhead, keytail;
 static volatile int active = 1;
 
+/* A Power Mac G5 (PowerPC 970).  No panel and no light controller there:
+ * the X1950 has something else at the panel's registers, and 0xF8001000 is
+ * the G5's own system controller. */
+static int g5;
+
+static int is_g5(void)
+{
+	uint32 pvr;
+	APTR sys = IExec->SuperState();
+
+	__asm__ volatile ("mfspr %0,287" : "=r" (pvr));
+	if (sys)
+		IExec->UserState(sys);
+	pvr >>= 16;
+	return pvr == 0x39 || pvr == 0x3c || pvr == 0x44 || pvr == 0x45;
+}
+
 static int wanted(uint16 usage)
 {
-	return usage == KEY_VOLUP || usage == KEY_VOLDOWN || usage == KEY_MUTE || usage == KEY_EJECT ||
-	    usage == KEY_BRIGHTUP || usage == KEY_BRIGHTDOWN ||
+	if (usage == KEY_VOLUP || usage == KEY_VOLDOWN || usage == KEY_MUTE || usage == KEY_EJECT)
+		return 1;
+	if (g5)
+		return 0;
+	return usage == KEY_BRIGHTUP || usage == KEY_BRIGHTDOWN ||
 	    usage == KEY_KBDUP || usage == KEY_KBDDOWN || usage == KEY_KBDTOGGLE;
 }
 
@@ -103,7 +130,14 @@ static const struct { uint8 raw; uint16 usage; } hotmap[] = {
 	{ 0x37, KEY_MUTE },		/* M */
 	{ 0x12, KEY_EJECT },		/* E */
 };
+static int fkeys;			/* FKEYS: these without a qualifier */
+static const struct { uint8 raw; uint16 usage; } fkeymap[] = {
+	{ 0x59, KEY_MUTE },		/* F10 */
+	{ 0x4b, KEY_VOLDOWN },		/* F11 */
+	{ 0x6f, KEY_VOLUP },		/* F12 */
+};
 static uint8 hotdown = 0xff;	/* the raw code of the hot key that is down, 0xff = none */
+static uint16 hotusage;		/* and what it does */
 
 static void put_key(uint16 k)
 {
@@ -114,39 +148,48 @@ static void put_key(uint16 k)
 	IExec->Signal(maintask, keysig);
 }
 
+/* what a key does as a hot key, 0 = nothing */
+static uint16 hot_usage(uint8 raw, uint16 q)
+{
+	unsigned i;
+
+	if (q & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT | IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND))
+		return 0;
+	if ((q & IEQUALIFIER_CONTROL) && (q & (IEQUALIFIER_LALT | IEQUALIFIER_RALT))) {
+		for (i = 0; hotkeys && i < sizeof(hotmap) / sizeof(hotmap[0]); i++)
+			if (hotmap[i].raw == raw && wanted(hotmap[i].usage))
+				return hotmap[i].usage;
+	} else if (!(q & (IEQUALIFIER_CONTROL | IEQUALIFIER_LALT | IEQUALIFIER_RALT))) {
+		for (i = 0; fkeys && i < sizeof(fkeymap) / sizeof(fkeymap[0]); i++)
+			if (fkeymap[i].raw == raw)
+				return fkeymap[i].usage;
+	}
+	return 0;
+}
+
 static int hotkey(struct InputEvent *ev)
 {
 	uint8 raw = ev->ie_Code & 0x7f;
-	uint16 q = ev->ie_Qualifier;
-	unsigned i;
+	uint16 usage;
 
 	if (ev->ie_Code & IECODE_UP_PREFIX) {
-		/* the release counts even if Ctrl or Alt went up first */
+		/* the release counts whatever the qualifiers are by now */
 		if (raw != hotdown)
 			return 0;
 		hotdown = 0xff;
-	} else {
-		if (!(q & IEQUALIFIER_CONTROL) || !(q & (IEQUALIFIER_LALT | IEQUALIFIER_RALT)) ||
-		    (q & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT | IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)))
-			return 0;
+		put_key(hotusage | 0x8000);
+		return 1;
 	}
-	for (i = 0; i < sizeof(hotmap) / sizeof(hotmap[0]); i++)
-		if (hotmap[i].raw == raw)
-			break;
-	if (i == sizeof(hotmap) / sizeof(hotmap[0]))
+	if ((ev->ie_Qualifier & IEQUALIFIER_REPEAT) && raw == hotdown)
+		return 1;		/* MediaKeys repeats by itself */
+	if (!(usage = hot_usage(raw, ev->ie_Qualifier)))
 		return 0;
-	if (ev->ie_Code & IECODE_UP_PREFIX) {
-		put_key(hotmap[i].usage | 0x8000);
-	} else if (!(q & IEQUALIFIER_REPEAT)) {	/* MediaKeys repeats by itself */
-		if (hotdown != 0xff && hotdown != raw) {
-			unsigned j;
-
-			for (j = 0; j < sizeof(hotmap) / sizeof(hotmap[0]); j++)
-				if (hotmap[j].raw == hotdown)
-					put_key(hotmap[j].usage | 0x8000);
-		}
+	if (!(ev->ie_Qualifier & IEQUALIFIER_REPEAT)) {
+		if (hotdown != 0xff && hotdown != raw)
+			put_key(hotusage | 0x8000);
 		hotdown = raw;
-		put_key(hotmap[i].usage);
+		hotusage = usage;
+		put_key(usage);
 	}
 	return 1;
 }
@@ -158,7 +201,7 @@ static struct InputEvent *handler(struct InputEvent *list, APTR data)
 	for (ev = list; ev; ev = ev->ie_NextEvent) {
 		int up;
 
-		if (active && hotkeys && ev->ie_Class == IECLASS_RAWKEY && hotkey(ev)) {
+		if (active && (hotkeys || fkeys) && ev->ie_Class == IECLASS_RAWKEY && hotkey(ev)) {
 			ev->ie_Class = IECLASS_NULL;
 			continue;
 		}
@@ -350,18 +393,18 @@ static int32 saved_volume = 0x10000;	/* what un-muting goes back to */
 
 static void volume(uint16 key)
 {
-	struct Library *base = IExec->OpenLibrary("macmini.audio", 6);
+	struct Library *base = IExec->OpenLibrary(g5 ? "g5.audio" : "macmini.audio", 6);
 	struct AHIsubIFace *isub;
 	int32 vol, min, now;
 
 	if (!base)
-		base = IExec->OpenLibrary("DEVS:AHI/macmini.audio", 6);
+		base = IExec->OpenLibrary(g5 ? "DEVS:AHI/g5.audio" : "DEVS:AHI/macmini.audio", 6);
 	isub = base ? (struct AHIsubIFace *)IExec->GetInterface(base, "main", 1, NULL) : NULL;
 	if (!isub) {
 		if (verbose)
-			printf("no macmini.audio driver\n");
+			printf("no %s driver\n", g5 ? "g5.audio" : "macmini.audio");
 		if (key != KEY_RESTORE)
-			notify("Volume", "No macmini.audio driver (6.6 or later)");
+			notify("Volume", g5 ? "No g5.audio driver" : "No macmini.audio driver (6.6 or later)");
 		goto out;
 	}
 	min = isub->AHIsub_HardwareControl(MMAC_MasterVolume_Min, 0, NULL);
@@ -709,6 +752,8 @@ static void eject(void)
 
 static void act(uint16 key)
 {
+	if (key != KEY_RESTORE && !wanted(key))
+		return;
 	if (key == KEY_EJECT)
 		eject();
 	else if (key == KEY_BRIGHTUP || key == KEY_BRIGHTDOWN)
@@ -738,18 +783,21 @@ static void read_args(int argc, char **argv)
 				strncpy(cddevice, s, sizeof(cddevice) - 1);
 			if (IIcon->FindToolType(dob->do_ToolTypes, "NOHOTKEYS"))
 				hotkeys = 0;
+			if (IIcon->FindToolType(dob->do_ToolTypes, "FKEYS"))
+				fkeys = 1;
 			IIcon->FreeDiskObject(dob);
 		}
 		IDOS->SetCurrentDir(old);
 	} else {
-		LONG args[3] = { 0, 0, 0 };
-		struct RDArgs *rda = IDOS->ReadArgs("CDDEVICE/K,VERBOSE/S,NOHOTKEYS/S", args, NULL);
+		LONG args[4] = { 0, 0, 0, 0 };
+		struct RDArgs *rda = IDOS->ReadArgs("CDDEVICE/K,VERBOSE/S,NOHOTKEYS/S,FKEYS/S", args, NULL);
 
 		if (rda) {
 			if (args[0])
 				strncpy(cddevice, (char *)args[0], sizeof(cddevice) - 1);
 			verbose = args[1] != 0;
 			hotkeys = args[2] == 0;
+			fkeys = args[3] != 0;
 			IDOS->FreeArgs(rda);
 		}
 	}
@@ -785,6 +833,7 @@ int main(int argc, char **argv)
 	GfxBase = IExec->OpenLibrary("graphics.library", 50);
 	IIntuition = IntuitionBase ? (struct IntuitionIFace *)IExec->GetInterface(IntuitionBase, "main", 1, NULL) : NULL;
 	IGraphics = GfxBase ? (struct GraphicsIFace *)IExec->GetInterface(GfxBase, "main", 1, NULL) : NULL;
+	g5 = is_g5();	/* before the first key or saved level */
 	read_args(argc, argv);
 	if (verbose) {
 		/* a program started with Run does not get the Shell's redirection */
@@ -800,8 +849,8 @@ int main(int argc, char **argv)
 	memset(&nb, 0, sizeof(nb));
 	nb.nb_Version = NB_VERSION;
 	nb.nb_Name = "MediaKeys";
-	nb.nb_Title = "MediaKeys 1.11";
-	nb.nb_Descr = "Volume, brightness, keyboard light, eject";
+	nb.nb_Title = "MediaKeys 1.12";
+	nb.nb_Descr = g5 ? "Volume, eject" : "Volume, brightness, keyboard light, eject";
 	nb.nb_Unique = NBU_UNIQUE | NBU_NOTIFY;
 	nb.nb_Port = cxport;
 	if (!(broker = ICommodities->CxBroker(&nb, &cxerr)))
@@ -844,10 +893,10 @@ int main(int argc, char **argv)
 	/* the levels of before the last boot */
 	if ((kept_volume = load_level(VAR_VOLUME)) >= 0)
 		volume(KEY_RESTORE);
-	kept_brightness = load_level(VAR_BRIGHTNESS);
+	kept_brightness = g5 ? -1 : load_level(VAR_BRIGHTNESS);
 	if (kept_brightness >= BRIGHT_MIN && kept_brightness <= 255)
 		brightness(KEY_RESTORE);
-	kept_keylight = load_level(VAR_KEYLIGHT);
+	kept_keylight = g5 ? -1 : load_level(VAR_KEYLIGHT);
 	if (kept_keylight > KL_STEPS)
 		kept_keylight = KL_STEPS;
 	if (kept_keylight > 0)		/* it is off after a boot anyway */
