@@ -26,7 +26,7 @@ kbprobe: kbprobe.c
 MediaKeys: mediakeys.c
 	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ mediakeys.c
 
-PowerSave: powersave.c
+PowerSave: powersave.c pmuio.h pmu_switches.h
 	$(CC) -O2 -Wall -std=gnu99 -Wno-deprecated-declarations $(INC) -o $@ powersave.c
 
 Backlight: backlight.c

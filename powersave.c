@@ -12,6 +12,10 @@
  *   PowerSave               idle time from ENV:PowerSave.idle (minutes), else 10
  *   PowerSave IDLE=n        n minutes; 0 sleeps never
  *   PowerSave NOW           sleep the display at once (a test), then go on
+ *   PowerSave NOLID         leave the lid alone
+ *
+ * Closing the lid switches the backlight off as well, opening it on again.
+ * The PMU is asked once a second (pmu_switches.h).
  *
  * The backlight is the LVDS_BLON bit (19) of the Radeon's LVDS_GEN_CNTL
  * register (0x2d0); the level bits that MediaKeys and Backlight set are
@@ -34,8 +38,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "pmu_switches.h"
 
-static const char __attribute__((used)) verstag[] = "$VER: PowerSave 0.2 (30.12.2026)";
+static const char __attribute__((used)) verstag[] = "$VER: PowerSave 0.3 (31.12.2026)";
 
 #define FP_HORZ_STRETCH 0x028c
 #define LVDS_GEN_CNTL   0x02d0
@@ -179,14 +184,15 @@ int main(int argc, char **argv)
 	struct shared sh;
 	int32 idle_min = env_minutes(), idle_s = 0;
 	int handler_in = 0, input_open = 0, timer_open = 0, timer_pending = 0, now = 0, enabled = 1, running = 1, rc = 20;
+	int lid = 0, use_lid = 1;	/* lid = 1: it is closed, and the backlight off for that */
 	int8 wakesig = -1;
 
 	memset(&sh, 0, sizeof(sh));
 	if (argc == 0) {
 		read_tooltypes((struct WBStartup *)argv, &idle_min);
 	} else {
-		LONG args[2] = { 0, 0 };
-		struct RDArgs *rda = IDOS->ReadArgs("IDLE/K/N,NOW/S", args, NULL);
+		LONG args[3] = { 0, 0, 0 };
+		struct RDArgs *rda = IDOS->ReadArgs("IDLE/K/N,NOW/S,NOLID/S", args, NULL);
 
 		if (!rda) {
 			IDOS->PrintFault(IDOS->IoErr(), "PowerSave");
@@ -195,6 +201,7 @@ int main(int argc, char **argv)
 		if (args[0])
 			idle_min = *(LONG *)args[0];
 		now = args[1] != 0;
+		use_lid = args[2] == 0;
 		IDOS->FreeArgs(rda);
 	}
 
@@ -207,6 +214,10 @@ int main(int argc, char **argv)
 		goto out;
 	}
 	backlight(1);	/* in case an earlier copy left it off */
+	if (use_lid) {
+		find_via();
+		use_lid = pmu_switches() >= 0;	/* no answer: without the lid */
+	}
 
 	cxbase = IExec->OpenLibrary("commodities.library", 50);
 	ICx = cxbase ? (struct CommoditiesIFace *)IExec->GetInterface(cxbase, "main", 1, NULL) : NULL;
@@ -220,8 +231,8 @@ int main(int argc, char **argv)
 	memset(&nb, 0, sizeof(nb));
 	nb.nb_Version = NB_VERSION;
 	nb.nb_Name = "PowerSave";
-	nb.nb_Title = "PowerSave 0.2";
-	nb.nb_Descr = "Switches the panel's backlight off when idle";
+	nb.nb_Title = "PowerSave 0.3";
+	nb.nb_Descr = "Backlight off when idle or the lid is closed";
 	nb.nb_Unique = NBU_UNIQUE | NBU_NOTIFY;
 	nb.nb_Port = cxport;
 	broker = ICx->CxBroker(&nb, NULL);
@@ -298,11 +309,25 @@ int main(int argc, char **argv)
 			IExec->WaitIO((struct IORequest *)tr);
 			timer_pending = 0;
 		}
+		if (use_lid && !timer_pending) {	/* a second has passed */
+			int sw = pmu_switches();
+
+			if (sw >= 0 && (sw & 1) && !lid && enabled) {
+				lid = 1;
+				backlight(0);
+			} else if (lid && ((sw >= 0 && !(sw & 1)) || !enabled)) {
+				lid = 0;
+				sh.asleep = 0;		/* whoever opens it wants to see something */
+				idle_s = 0;
+				backlight(1);
+			}
+		}
 		if (sh.activity) {
 			sh.activity = 0;
 			idle_s = 0;
 			if (sh.asleep) {
-				backlight(1);
+				if (!lid)
+					backlight(1);
 				sh.asleep = 0;
 			}
 			if (sh.shift) {
@@ -336,7 +361,7 @@ out:
 		inreq->io_Data = &is;
 		IExec->DoIO((struct IORequest *)inreq);
 	}
-	if (mmio && sh.asleep)
+	if (mmio && (sh.asleep || lid))
 		backlight(1);
 	if (input_open)
 		IExec->CloseDevice((struct IORequest *)inreq);

@@ -175,6 +175,7 @@ EndIf
 |---|---|
 | `IDLE=<minutes>` | how long to wait; 0 = never. Without it, the environment variable `PowerSave.idle` counts, else 10 minutes |
 | `NOW` | switch off at once, to try it |
+| `NOLID` | don't watch the lid |
 
 A key, a click or a mouse move switches the light on again. The key or
 click does nothing else: programs see only a press of the Shift key,
@@ -182,12 +183,16 @@ which also ends a screen blanker that is on. Exchange can switch
 `PowerSave` off, and the display then stays on. Starting it a second time
 ends the first copy.
 
+Since 0.3 closing the lid switches the light off too, within a second, and
+opening it switches it on again. The PowerBook keeps running with the lid
+closed. The lid's switch comes from the PMU (`pmu_switches.h`).
+
 It works together with the screen blanker: set `IDLE` to more minutes than
 the blanker waits. `PowerSave` can't see that a film is playing, so start
 it with a long time, or switch it off, if you watch any.
 
 **Tested** on one 17" PowerBook G4 (PowerBook5,7): the display goes dark,
-and one key brings back the light and the Workbench. Not tested on other
+one key brings back the light and the Workbench, and the lid works. Not tested on other
 PowerBooks. It needs a Radeon with a built-in panel; without one it says so
 and ends. Only the backlight goes off, the computer does not sleep.
 
