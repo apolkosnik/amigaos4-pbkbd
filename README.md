@@ -155,6 +155,45 @@ runs on the Amiga (`mkicon SYS:Utilities/Commodities/MediaKeys`). It works with 
 consumer keys. Started from a Shell with `VERBOSE`, it logs what it
 does to `RAM:MediaKeys.log`.
 
+## PowerSave
+
+`PowerSave` switches the backlight of a PowerBook G4's own display off
+when nobody has touched the keyboard or mouse for a while. AmigaOS's
+screen blanker has settings for that, but on the PowerBook5,7 they did
+nothing to the built-in panel: it stayed fully lit.
+
+Copy `PowerSave` to `SYS:Utilities/Commodities/` and add this to
+`S:User-Startup`:
+
+```
+If EXISTS SYS:Utilities/Commodities/PowerSave
+  Run >NIL: SYS:Utilities/Commodities/PowerSave IDLE=15
+EndIf
+```
+
+| Argument | Meaning |
+|---|---|
+| `IDLE=<minutes>` | how long to wait; 0 = never. Without it, the environment variable `PowerSave.idle` counts, else 10 minutes |
+| `NOW` | switch off at once, to try it |
+
+A key, a click or a mouse move switches the light on again. The key or
+click does nothing else: programs see only a press of the Shift key,
+which also ends a screen blanker that is on. Exchange can switch
+`PowerSave` off, and the display then stays on. Starting it a second time
+ends the first copy.
+
+It works together with the screen blanker: set `IDLE` to more minutes than
+the blanker waits. `PowerSave` can't see that a film is playing, so start
+it with a long time, or switch it off, if you watch any.
+
+**Tested** on one 17" PowerBook G4 (PowerBook5,7): the display goes dark,
+and one key brings back the light and the Workbench. Not tested on other
+PowerBooks. It needs a Radeon with a built-in panel; without one it says so
+and ends. Only the backlight goes off, the computer does not sleep.
+
+It clears bit 19 (`LVDS_BLON`) of the Radeon's `LVDS_GEN_CNTL` register and
+sets it again; the brightness level stays as it is.
+
 ## Install
 
 Copy `pbkbd.usbfd` to `DEVS:USB/fd/` and `pbkbd.fdclass` to
