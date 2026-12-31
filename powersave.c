@@ -5,8 +5,8 @@
  *
  * After a time without keyboard or mouse input it switches the panel's
  * backlight off; the next key or mouse event switches it on again (that
- * event is swallowed, so a click that only wakes the display does
- * nothing else).  It is a commodity: Exchange can disable it (the display
+ * key or click is turned into a press of the Shift key, so it does nothing else
+ * but end a screen blanker).  It is a commodity: Exchange can disable it (the display
  * then never sleeps) and remove it.
  *
  *   PowerSave               idle time from ENV:PowerSave.idle (minutes), else 10
@@ -35,7 +35,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char __attribute__((used)) verstag[] = "$VER: PowerSave 0.1 (15.12.2026)";
+static const char __attribute__((used)) verstag[] = "$VER: PowerSave 0.2 (30.12.2026)";
 
 #define FP_HORZ_STRETCH 0x028c
 #define LVDS_GEN_CNTL   0x02d0
@@ -98,6 +98,7 @@ struct shared {
 	uint32 sig;
 	volatile int asleep;
 	volatile int activity;
+	volatile int shift;	/* the Shift press is out, its release is due */
 };
 
 /* input.device calls this for every event chain, before Intuition */
@@ -111,8 +112,19 @@ static struct InputEvent *handler(struct InputEvent *events, struct shared *s)
 			continue;
 		s->activity = 1;
 		if (s->asleep) {
-			/* the event that wakes the display does nothing else */
-			e->ie_Class = IECLASS_NULL;
+			/* The key or click that wakes the display does nothing else.
+			 * A press of the left Shift key takes its place: a screen
+			 * blanker that is on needs to see something, too, and a
+			 * small mouse move is not enough for it.  main() sends
+			 * the release. */
+			if (e->ie_Class != IECLASS_RAWMOUSE || e->ie_Code != IECODE_NOBUTTON) {
+				e->ie_Class = s->shift ? IECLASS_NULL : IECLASS_RAWKEY;
+				e->ie_SubClass = 0;
+				e->ie_Code = 0x60;
+				e->ie_Qualifier = IEQUALIFIER_LSHIFT;
+				e->ie_EventAddress = NULL;
+				s->shift = 1;
+			}
 			IExec->Signal(s->task, s->sig);
 		}
 	}
@@ -208,7 +220,7 @@ int main(int argc, char **argv)
 	memset(&nb, 0, sizeof(nb));
 	nb.nb_Version = NB_VERSION;
 	nb.nb_Name = "PowerSave";
-	nb.nb_Title = "PowerSave 0.1";
+	nb.nb_Title = "PowerSave 0.2";
 	nb.nb_Descr = "Switches the panel's backlight off when idle";
 	nb.nb_Unique = NBU_UNIQUE | NBU_NOTIFY;
 	nb.nb_Port = cxport;
@@ -292,6 +304,19 @@ int main(int argc, char **argv)
 			if (sh.asleep) {
 				backlight(1);
 				sh.asleep = 0;
+			}
+			if (sh.shift) {
+				struct InputEvent up;
+
+				memset(&up, 0, sizeof(up));
+				up.ie_Class = IECLASS_RAWKEY;
+				up.ie_Code = 0x60 | IECODE_UP_PREFIX;
+				sh.shift = 0;
+				inreq->io_Command = IND_ADDEVENT;
+				inreq->io_Data = &up;
+				inreq->io_Length = sizeof(up);
+				IExec->DoIO((struct IORequest *)inreq);
+				sh.activity = 0;
 			}
 		} else if (!(got & sh.sig) && (got & (1UL << timerport->mp_SigBit))) {
 			idle_s++;
